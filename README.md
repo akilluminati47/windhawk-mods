@@ -4,6 +4,10 @@ A self-contained clone of David Li's **Elastic Man** (the stretchy Morty face fr
 adultswim.com/etcetera/elastic-man), tweaked so the face is a **random colour every
 reload** instead of Morty.
 
+**Live:** https://elastic-man-randomizer.pages.dev/ — also playable in-world on the
+east wall of the [gallery](https://github.com/akilluminati47/frutiger-gallery) as an
+interactive live screen.
+
 ## Run it
 Double-click `serve.bat` (serves at http://localhost:8137 and opens the browser),
 or run `python -m http.server 8137` in this folder. It needs a local server —
