@@ -169,4 +169,83 @@
   window.addEventListener("keydown", function (e) {
     if ((e.key === "r" || e.key === "R") && !e.ctrlKey && !e.metaKey && !e.altKey) newFace();
   });
+
+  // ---- Elastic health ---------------------------------------------------------
+  // Every hard pull-and-release ("snap") does elastic damage proportional to how
+  // far you yanked the skin. Drain the bar to zero and the face gives out — a
+  // fresh one loads (via the same seed-reload as New Face). Tunables:
+  var MAX_HP    = 100;    // full health
+  var DEADZONE  = 0.05;   // pulls shorter than this (frac of screen diagonal) don't hurt
+  var DMG_SCALE = 110;    // overall damage per snap
+  var DMG_POWER = 1.35;   // >1 -> violent yanks hurt disproportionately more
+  var GRAB_W    = 0.36;   // grab must land within this half-width  of centre (frac of viewport)
+  var GRAB_H    = 0.44;   // ...and this half-height — i.e. actually on the face, not the far edges
+
+  var hp = MAX_HP, dead = false;
+
+  var hb = document.createElement("div");
+  hb.id = "healthbar";
+  hb.innerHTML = '<div class="hb-label">HEALTH</div><div class="hb-track"><div class="hb-fill"></div></div>';
+  document.body.appendChild(hb);
+  var fill = hb.querySelector(".hb-fill");
+
+  var flash = document.createElement("div");
+  flash.id = "death-flash";
+  document.body.appendChild(flash);
+
+  function renderHealth() {
+    var pct = Math.max(0, hp) / MAX_HP;
+    fill.style.width = (pct * 100) + "%";
+    fill.style.background = "hsl(" + Math.round(120 * pct) + ",70%,45%)"; // green -> red
+  }
+  renderHealth();
+
+  function die() {
+    if (dead) return;
+    dead = true;
+    flash.className = "on";
+    setTimeout(newFace, 420); // whiteout, then reload with a fresh face + full health
+  }
+
+  function damage(frac) {
+    if (dead) return;
+    var f = frac - DEADZONE;
+    if (f <= 0) return;
+    var dmg = Math.pow(f, DMG_POWER) * DMG_SCALE;
+    if (dmg < 0.5) return;
+    hp -= dmg;
+    renderHealth();
+    hb.classList.remove("hb-hit"); void hb.offsetWidth; hb.classList.add("hb-hit"); // restart shake
+    if (hp <= 0) die();
+  }
+
+  // Track a drag as a "snap": measure the peak pointer travel from the grab point.
+  var dragging = false, sx = 0, sy = 0, peak = 0;
+  function diag() { return Math.sqrt(innerWidth * innerWidth + innerHeight * innerHeight); }
+  function isUI(t) { return t && t.closest && t.closest("#randomize,#quality-container,#healthbar,#credits"); }
+  function onDown(x, y, target) {
+    if (isUI(target)) return;
+    // only count grabs that land on the face (near screen centre), not empty edges
+    if (Math.abs(x - innerWidth / 2) > innerWidth * GRAB_W) return;
+    if (Math.abs(y - innerHeight / 2) > innerHeight * GRAB_H) return;
+    dragging = true; sx = x; sy = y; peak = 0;
+  }
+  function onMove(x, y) {
+    if (!dragging) return;
+    var d = Math.sqrt((x - sx) * (x - sx) + (y - sy) * (y - sy));
+    if (d > peak) peak = d;
+  }
+  function onUp() {
+    if (!dragging) return;
+    dragging = false;
+    damage(peak / diag());
+  }
+
+  window.addEventListener("mousedown", function (e) { onDown(e.clientX, e.clientY, e.target); });
+  window.addEventListener("mousemove", function (e) { onMove(e.clientX, e.clientY); });
+  window.addEventListener("mouseup", onUp);
+  window.addEventListener("touchstart", function (e) { var t = e.touches[0]; if (t) onDown(t.clientX, t.clientY, e.target); }, { passive: true });
+  window.addEventListener("touchmove", function (e) { var t = e.touches[0]; if (t) onMove(t.clientX, t.clientY); }, { passive: true });
+  window.addEventListener("touchend", onUp);
+  window.addEventListener("touchcancel", onUp);
 })();
