@@ -12,7 +12,9 @@
 
    HOW TO TWEAK
    ------------
-   1. Random every reload            -> leave MODE = "random" (default)
+   0. Default: a fresh load shows classic Morty; the New Face button (and a
+      face "dying") reload with a ?seed, which is what triggers a random face.
+   1. Random every reload            -> set MODE = "random"
    2. Always the same custom face    -> set MODE = "custom" and edit CUSTOM below
    3. Pick a built-in preset         -> set MODE = "preset:<name>" (see PRESETS)
    4. Override from the URL, e.g.
@@ -63,7 +65,7 @@
   "use strict";
 
   // ---- choose behaviour here ------------------------------------------------
-  var MODE = "random";                 // "random" | "custom" | "preset:<name>"
+  var MODE = "preset:morty";           // fresh load = classic Morty; New Face / ?seed randomizes. ("random" | "custom" | "preset:<name>")
   var CUSTOM = { skin: [120, 200, 120], hair: [30, 60, 30], mouth: [120, 20, 20] };
 
   // ---- named presets --------------------------------------------------------
@@ -122,6 +124,7 @@
   var qs = new URLSearchParams(location.search);
   var seed = qs.get("seed");
   var rng = makeRng(seed != null ? parseInt(seed, 10) : undefined);
+  if (seed != null) MODE = "random"; // a seed means New Face / death / a shared link -> randomize
 
   var faceParam = qs.get("face");
   if (faceParam) {
