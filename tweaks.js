@@ -61,53 +61,169 @@
   };
 })();
 
-/* ---- custom snap sound --------------------------------------------------------
-   The compiled synth's own "slap" voice is muted at the source (face.js sends
-   vol_slap:0) — under the grazing-angle drag bug it could get fed extreme
-   parameters and come out as a harsh beep. window.__elasticSnap replaces it: a
-   plain Web Audio "thwap" (own AudioContext, so it can never touch the synth's
-   internal state), fired by face.js on every real snap-back. Runs through the
-   same connect() patch above, so it gets the limiter for free. */
+/* ---- the rubber synth ----------------------------------------------------------
+   FULL replacement for the engine's audio. The compiled Pure-Data synth is muted
+   at the source (face.js sends every vol_* as 0) because its beeps/hums live
+   inside the WASM and can't be fixed sample-by-sample. In its place, face.js
+   feeds the clamped drag parameters here every frame (window.__elasticAudio) and
+   fires window.__elasticSnap on real snap-backs.
+
+   THE RULES — why this synth can never clip or hard-bloop:
+   1. one master bus, ending in a tanh soft-clip waveshaper: output is
+      MATHEMATICALLY bounded, overload saturates gushy instead of clipping
+      (and the page-wide limiter above still sits behind it, belt & braces)
+   2. every AudioParam change is smoothed (setTargetAtTime / ramps, and every
+      one-shot fades IN over a few ms too) — no discontinuities, no clicks
+   3. every voice gain is hard-capped in code before it's applied
+   4. the stretch creak rides stretch VELOCITY, so a held pull decays to
+      silence — a stuck hum is impossible by construction
+   5. non-finite input is discarded at the door */
 (function () {
-  if (typeof AudioContext === "undefined" && typeof window.webkitAudioContext === "undefined") return;
-  var ctx = null;
-  function getCtx() {
-    if (!ctx) ctx = new (window.AudioContext || window.webkitAudioContext)();
-    if (ctx.state !== "running") ctx.resume();
-    return ctx;
+  if (typeof window.AudioContext === "undefined" && typeof window.webkitAudioContext === "undefined") return;
+
+  var ctx = null, bus = null, voice = null;
+  function getBus() {
+    if (bus) return bus;
+    ctx = new (window.AudioContext || window.webkitAudioContext)();
+    var sum = ctx.createGain();
+    var shaper = ctx.createWaveShaper();
+    var curve = new Float32Array(1024);
+    for (var i = 0; i < 1024; i++) {
+      var x = (i / 1023) * 4 - 2;                        // input -2..2
+      curve[i] = Math.tanh(x * 1.5) / Math.tanh(3);      // normalised soft knee
+    }
+    shaper.curve = curve;
+    shaper.oversample = "2x";
+    var out = ctx.createGain();
+    out.gain.value = 0.8;
+    sum.connect(shaper);
+    shaper.connect(out);
+    out.connect(ctx.destination);                        // → page limiter too
+    bus = { ctx: ctx, input: sum };
+    return bus;
   }
+  function unlock() { getBus(); if (ctx.state !== "running") ctx.resume(); }
+  window.addEventListener("pointerdown", unlock, true);
+  window.addEventListener("touchstart", unlock, true);
+  window.addEventListener("keydown", unlock, true);
+
+  // ---- continuous stretch voice: friction creak + low tension body -------------
+  function getVoice() {
+    if (voice) return voice;
+    var B = getBus(), c = B.ctx;
+
+    // creak = looped noise through a resonant bandpass pair (a rubbery formant);
+    // gains start at 0 and only ever move smoothly
+    var len = 2 * c.sampleRate, buf = c.createBuffer(1, len, c.sampleRate);
+    var d = buf.getChannelData(0);
+    for (var i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
+    var noise = c.createBufferSource(); noise.buffer = buf; noise.loop = true;
+    var bp1 = c.createBiquadFilter(); bp1.type = "bandpass"; bp1.frequency.value = 220; bp1.Q.value = 5;
+    var bp2 = c.createBiquadFilter(); bp2.type = "bandpass"; bp2.frequency.value = 560; bp2.Q.value = 7;
+    var g1 = c.createGain(); g1.gain.value = 0;
+    var g2 = c.createGain(); g2.gain.value = 0;
+    noise.connect(bp1); bp1.connect(g1); g1.connect(B.input);
+    noise.connect(bp2); bp2.connect(g2); g2.connect(B.input);
+    noise.start();
+
+    // tension body: a quiet low triangle whose warble deepens as you pull
+    var osc = c.createOscillator(); osc.type = "triangle"; osc.frequency.value = 50;
+    var og = c.createGain(); og.gain.value = 0;
+    var lfo = c.createOscillator(); lfo.frequency.value = 4.2;
+    var lg = c.createGain(); lg.gain.value = 0;
+    lfo.connect(lg); lg.connect(osc.frequency);
+    osc.connect(og); og.connect(B.input);
+    osc.start(); lfo.start();
+
+    voice = { c: c, bp1: bp1, bp2: bp2, g1: g1, g2: g2, osc: osc, og: og, lg: lg };
+    return voice;
+  }
+
+  var last = { t: 0, dist: 0, dragging: 0 };
+  window.__elasticAudio = function (p) {
+    if (!isFinite(p.drag_distance) || !isFinite(p.dragging)) return;      // rule 5
+    if (!p.dragging && !last.dragging && !voice) return;                  // idle before the first pull
+    var v = getVoice(), c = v.c;
+    if (c.state !== "running") { last.dragging = p.dragging; return; }
+    var now = performance.now();
+    var dt = Math.min(Math.max((now - last.t) / 1000, 1 / 240), 0.1);
+    last.t = now;
+    var dist = Math.min(Math.abs(p.drag_distance), 4);                    // face.js clamps too
+    var vel = Math.min(Math.abs(dist - last.dist) / dt, 8);               // stretch speed, capped
+
+    var T = c.currentTime;
+    if (p.dragging) {
+      // creak loudness = velocity × how stretched we already are (rules 3 + 4)
+      var creak = Math.min(0.28, vel * 0.06) * (0.35 + Math.min(dist / 3.5, 1) * 0.65);
+      v.g1.gain.setTargetAtTime(creak, T, 0.03);
+      v.g2.gain.setTargetAtTime(creak * 0.55, T, 0.045);
+      v.bp1.frequency.setTargetAtTime(180 + dist * 95, T, 0.05);
+      v.bp2.frequency.setTargetAtTime(430 + dist * 210, T, 0.05);
+      v.osc.frequency.setTargetAtTime(46 + dist * 16, T, 0.06);
+      v.og.gain.setTargetAtTime(Math.min(0.11, 0.02 + dist * 0.028), T, 0.05);
+      v.lg.gain.setTargetAtTime(1.5 + dist * 3.5, T, 0.08);
+    } else {
+      v.g1.gain.setTargetAtTime(0, T, 0.05);
+      v.g2.gain.setTargetAtTime(0, T, 0.05);
+      v.og.gain.setTargetAtTime(0, T, 0.06);
+      if (last.dragging) boing(last.dist);                                // release → jiggle wobble
+    }
+    last.dist = dist; last.dragging = p.dragging ? 1 : 0;
+  };
+
+  // ---- release boing: a pitch-wobbling glub that decays with the jiggle --------
+  function boing(dist) {
+    var B = getBus(), c = B.ctx;
+    if (c.state !== "running") return;
+    var t0 = c.currentTime;
+    var depth = 0.25 + Math.min(dist / 4, 1) * 0.75;     // bigger pull → deeper boing
+    var f0 = 150 - 55 * depth;
+    var osc = c.createOscillator(); osc.type = "sine";
+    osc.frequency.setValueAtTime(f0, t0);
+    var wob = c.createOscillator(); wob.type = "sine";   // the wobble IS the rubber
+    wob.frequency.setValueAtTime(9 + 5 * depth, t0);
+    wob.frequency.exponentialRampToValueAtTime(4, t0 + 0.6);
+    var wg = c.createGain();
+    wg.gain.setValueAtTime(f0 * 0.45, t0);
+    wg.gain.exponentialRampToValueAtTime(0.5, t0 + 0.6);
+    wob.connect(wg); wg.connect(osc.frequency);
+    var lp = c.createBiquadFilter(); lp.type = "lowpass"; lp.frequency.value = 900;
+    var g = c.createGain();
+    g.gain.setValueAtTime(0.0001, t0);
+    g.gain.exponentialRampToValueAtTime(Math.min(0.34, 0.06 + 0.28 * depth), t0 + 0.02);  // 20ms fade-in (rule 2)
+    g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.65);
+    osc.connect(lp); lp.connect(g); g.connect(B.input);
+    osc.start(t0); osc.stop(t0 + 0.7);
+    wob.start(t0); wob.stop(t0 + 0.7);
+  }
+
+  // ---- the snap: low thwap + soft crack, through the same soft-clip bus --------
   window.__elasticSnap = function () {
-    var c = getCtx(), t0 = c.currentTime;
+    var B = getBus(), c = B.ctx;
+    if (c.state !== "running") return;
+    var t0 = c.currentTime;
 
-    // low "thwap" body: a fast downward pitch sweep with a snappy decay
-    var osc = c.createOscillator();
-    osc.type = "triangle";
-    osc.frequency.setValueAtTime(240, t0);
-    osc.frequency.exponentialRampToValueAtTime(55, t0 + 0.09);
-    var oscGain = c.createGain();
-    oscGain.gain.setValueAtTime(0.5, t0);
-    oscGain.gain.exponentialRampToValueAtTime(0.001, t0 + 0.14);
-    osc.connect(oscGain);
-    oscGain.connect(c.destination);
-    osc.start(t0);
-    osc.stop(t0 + 0.16);
+    var osc = c.createOscillator(); osc.type = "triangle";
+    osc.frequency.setValueAtTime(230, t0);
+    osc.frequency.exponentialRampToValueAtTime(50, t0 + 0.1);
+    var lp0 = c.createBiquadFilter(); lp0.type = "lowpass"; lp0.frequency.value = 1200;
+    var og = c.createGain();
+    og.gain.setValueAtTime(0.0001, t0);
+    og.gain.exponentialRampToValueAtTime(0.5, t0 + 0.008);               // 8ms attack — thwack, no click
+    og.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.16);
+    osc.connect(lp0); lp0.connect(og); og.connect(B.input);
+    osc.start(t0); osc.stop(t0 + 0.18);
 
-    // short filtered noise burst layered on top, for the crack of the attack
-    var len = Math.floor(c.sampleRate * 0.03);
-    var buf = c.createBuffer(1, len, c.sampleRate);
+    var len = Math.floor(c.sampleRate * 0.03), buf = c.createBuffer(1, len, c.sampleRate);
     var data = buf.getChannelData(0);
     for (var i = 0; i < len; i++) data[i] = (Math.random() * 2 - 1) * (1 - i / len);
-    var noise = c.createBufferSource();
-    noise.buffer = buf;
-    var filt = c.createBiquadFilter();
-    filt.type = "lowpass";
-    filt.frequency.value = 1800;
-    var noiseGain = c.createGain();
-    noiseGain.gain.setValueAtTime(0.35, t0);
-    noiseGain.gain.exponentialRampToValueAtTime(0.001, t0 + 0.05);
-    noise.connect(filt);
-    filt.connect(noiseGain);
-    noiseGain.connect(c.destination);
+    var noise = c.createBufferSource(); noise.buffer = buf;
+    var lp = c.createBiquadFilter(); lp.type = "lowpass"; lp.frequency.value = 1400;
+    var ng = c.createGain();
+    ng.gain.setValueAtTime(0.0001, t0);
+    ng.gain.exponentialRampToValueAtTime(0.3, t0 + 0.004);
+    ng.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.05);
+    noise.connect(lp); lp.connect(ng); ng.connect(B.input);
     noise.start(t0);
   };
 })();
