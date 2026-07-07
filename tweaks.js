@@ -61,6 +61,57 @@
   };
 })();
 
+/* ---- custom snap sound --------------------------------------------------------
+   The compiled synth's own "slap" voice is muted at the source (face.js sends
+   vol_slap:0) — under the grazing-angle drag bug it could get fed extreme
+   parameters and come out as a harsh beep. window.__elasticSnap replaces it: a
+   plain Web Audio "thwap" (own AudioContext, so it can never touch the synth's
+   internal state), fired by face.js on every real snap-back. Runs through the
+   same connect() patch above, so it gets the limiter for free. */
+(function () {
+  if (typeof AudioContext === "undefined" && typeof window.webkitAudioContext === "undefined") return;
+  var ctx = null;
+  function getCtx() {
+    if (!ctx) ctx = new (window.AudioContext || window.webkitAudioContext)();
+    if (ctx.state !== "running") ctx.resume();
+    return ctx;
+  }
+  window.__elasticSnap = function () {
+    var c = getCtx(), t0 = c.currentTime;
+
+    // low "thwap" body: a fast downward pitch sweep with a snappy decay
+    var osc = c.createOscillator();
+    osc.type = "triangle";
+    osc.frequency.setValueAtTime(240, t0);
+    osc.frequency.exponentialRampToValueAtTime(55, t0 + 0.09);
+    var oscGain = c.createGain();
+    oscGain.gain.setValueAtTime(0.5, t0);
+    oscGain.gain.exponentialRampToValueAtTime(0.001, t0 + 0.14);
+    osc.connect(oscGain);
+    oscGain.connect(c.destination);
+    osc.start(t0);
+    osc.stop(t0 + 0.16);
+
+    // short filtered noise burst layered on top, for the crack of the attack
+    var len = Math.floor(c.sampleRate * 0.03);
+    var buf = c.createBuffer(1, len, c.sampleRate);
+    var data = buf.getChannelData(0);
+    for (var i = 0; i < len; i++) data[i] = (Math.random() * 2 - 1) * (1 - i / len);
+    var noise = c.createBufferSource();
+    noise.buffer = buf;
+    var filt = c.createBiquadFilter();
+    filt.type = "lowpass";
+    filt.frequency.value = 1800;
+    var noiseGain = c.createGain();
+    noiseGain.gain.setValueAtTime(0.35, t0);
+    noiseGain.gain.exponentialRampToValueAtTime(0.001, t0 + 0.05);
+    noise.connect(filt);
+    filt.connect(noiseGain);
+    noiseGain.connect(c.destination);
+    noise.start(t0);
+  };
+})();
+
 (function () {
   "use strict";
 
