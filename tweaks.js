@@ -65,175 +65,31 @@
   };
 })();
 
-/* ---- the sound: the replica kit, pitch-randomized ---------------------------------
-   ONE hand-built kit lives here — the clean-room REPLICA of the shipped originals
-   (friction rub + climbing squeak while pulling, the same voice zipping home on
-   let-go, a thwack on the snap-back). The compiled Pure-Data synth stays muted for
-   good (face.js sends vol_master:0): its DSP lived inside the WASM where a bug
-   couldn't be fixed, so we own the sound instead.
+/* ---- the sound: the authentic synth, pitch-randomized ---------------------------
+   The sound is now the REAL Elastic Man audio again — David Li / Dolphin Club's
+   compiled Pure-Data synth (face-wasm.wasm), driven by face.js at its original
+   volumes (gloop / slosh / stretch while pulling, slap on the snap-back). The
+   clean-room Web Audio replicas that used to live here are gone; this file no
+   longer synthesises anything. What stays is the limiter above (belt & braces on
+   the synth's output) and the two things the colour module sets for the engine:
+   the palette (window.FACE_TWEAK) and the per-load PITCH (window.FACE_PITCH).
 
-   THE RANDOMIZER: every random face rolls a per-load PITCH (window.FACE_SOUND, set
-   by the colour module below from the same seeded rng as the palette — so a shared
-   ?seed URL reproduces the voice with the face). It multiplies every frequency in
-   the stretch + let-go voice, spreading the original's character ±8 semitones
-   around its true pitch. The classic-Morty default sits at neutral (unshifted).
-   The SNAP is deliberately left out of the randomizer — it's the one constant
-   across every face, so a yank always lands the same thwack.
+   THE PITCH RANDOMIZER: the synth is a Heavy/PD patch whose oscillators run in
+   absolute Hz at whatever sample rate it's built with. face.js now builds it at
+   ctx.sampleRate / FACE_PITCH, so its whole output plays back pitch-shifted by
+   FACE_PITCH — a clean sample-rate shift, no resampling DSP, no artifacts. Every
+   voice moves together (stretch, gloop, slosh, snap), and higher-pitched faces
+   also stretch a touch snappier (pitch and envelope-time scale together, like a
+   smaller creature). The classic-Morty default is FACE_PITCH 1 -> the true,
+   unshifted original. Random faces roll +/-2 semitones on the same seeded rng as
+   the colours, so a shared ?seed URL reproduces the voice with the face. The
+   range is kept gentle on purpose: the compiled synth's DSP destabilises past
+   about +/-2 semitones (rails when built far below ~42 kHz, the pull voice fades
+   far above ~54 kHz), so +/-2 is the safe musical band around 48 kHz.
 
-   THE RULES (why no pitch can ever clip or hard-bloop):
-   1. one master bus ending in a tanh soft-clip waveshaper — output is
-      MATHEMATICALLY bounded; overload saturates gushy instead of clipping
-      (the page-wide limiter above still sits behind it, belt & braces)
-   2. every AudioParam change is smoothed (setTargetAtTime / ramps) and every
-      one-shot fades in over a few ms — no discontinuities, no clicks
-   3. every voice gain is hard-capped in code, at every pitch
-   4. the stretch layers ride stretch VELOCITY, so a held pull decays to silence
-   5. non-finite input is discarded at the door
-
-   face.js feeds the clamped drag parameters here every frame
-   (window.__elasticAudio) and fires window.__elasticSnap on real snap-backs. */
-(function () {
-  if (typeof window.AudioContext === "undefined" && typeof window.webkitAudioContext === "undefined") return;
-
-  var ctx = null, bus = null, voice = null, pVal = null;
-  function P() {                                        // the per-load pitch multiplier, read lazily once
-    if (pVal === null) {
-      var v = +window.FACE_SOUND;
-      var s = isFinite(v) ? Math.max(0, Math.min(1, v)) : 0.5;
-      pVal = Math.pow(2, ((s - 0.5) * 16) / 12);        // ±8 semitones, 0.5 = unshifted
-    }
-    return pVal;
-  }
-
-  function getBus() {
-    if (bus) return bus;
-    ctx = new (window.AudioContext || window.webkitAudioContext)();
-    var sum = ctx.createGain();
-    var shaper = ctx.createWaveShaper();
-    var curve = new Float32Array(1024);
-    for (var i = 0; i < 1024; i++) {
-      var x = (i / 1023) * 4 - 2;                        // input -2..2
-      curve[i] = Math.tanh(x * 1.5) / Math.tanh(3);      // normalised soft knee
-    }
-    shaper.curve = curve;
-    shaper.oversample = "2x";
-    var out = ctx.createGain();
-    out.gain.value = 0.8;
-    sum.connect(shaper);
-    shaper.connect(out);
-    out.connect(ctx.destination);                        // → page limiter too
-    bus = { ctx: ctx, input: sum };
-    return bus;
-  }
-  function unlock() { getBus(); if (ctx.state !== "running") ctx.resume(); }
-  window.addEventListener("pointerdown", unlock, true);
-  window.addEventListener("touchstart", unlock, true);
-  window.addEventListener("keydown", unlock, true);
-
-  // ---- the stretch voice: the replica kit, every frequency scaled by P() -------
-  //   noise → rubBP → gRub   the friction rub (a resonant formant that climbs)
-  //   osc   → sqBP  → gSq     the rounded triangle squeak (warbled so it never
-  //                           reads as a flat beep)
-  function getVoice() {
-    if (voice) return voice;
-    var B = getBus(), c = B.ctx, k = P();
-
-    var len = 2 * c.sampleRate, buf = c.createBuffer(1, len, c.sampleRate);
-    var d = buf.getChannelData(0);
-    for (var i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
-    var noise = c.createBufferSource(); noise.buffer = buf; noise.loop = true;
-    var rubBP = c.createBiquadFilter(); rubBP.type = "bandpass"; rubBP.frequency.value = 320 * k; rubBP.Q.value = 6;
-    var gRub = c.createGain(); gRub.gain.value = 0;
-    noise.connect(rubBP); rubBP.connect(gRub); gRub.connect(B.input);
-    noise.start();
-
-    var osc = c.createOscillator(); osc.type = "triangle"; osc.frequency.value = 240 * k;
-    var sqBP = c.createBiquadFilter(); sqBP.type = "bandpass"; sqBP.frequency.value = 480 * k; sqBP.Q.value = 2.2;
-    var gSq = c.createGain(); gSq.gain.value = 0;
-    var lfo = c.createOscillator(); lfo.frequency.value = 6;
-    var lg = c.createGain(); lg.gain.value = 0;
-    lfo.connect(lg); lg.connect(osc.frequency);
-    osc.connect(sqBP); sqBP.connect(gSq); gSq.connect(B.input);
-    osc.start(); lfo.start();
-
-    voice = { c: c, rubBP: rubBP, gRub: gRub, osc: osc, sqBP: sqBP, gSq: gSq, lg: lg };
-    return voice;
-  }
-
-  var last = { t: 0, dist: 0, dragging: 0 };
-  window.__elasticAudio = function (p) {
-    if (!isFinite(p.drag_distance) || !isFinite(p.dragging)) return;      // rule 5
-    if (!p.dragging && !last.dragging && !voice) return;                  // idle before the first pull
-    var v = getVoice(), c = v.c, k = P();
-    if (c.state !== "running") { last.dragging = p.dragging ? 1 : 0; return; }
-    var now = performance.now();
-    var dt = Math.min(Math.max((now - last.t) / 1000, 1 / 240), 0.1);
-    last.t = now;
-    var dist = Math.min(Math.abs(p.drag_distance), 4);                    // face.js clamps too
-    var vel = Math.min(Math.abs(dist - last.dist) / dt, 8);               // stretch speed, capped
-
-    var T = c.currentTime;
-    if (p.dragging) {
-      var tight = Math.min(dist / 3.5, 1);
-      // rub (rules 3+4): motion-driven, tension-weighted; formant climbs with pull
-      var rub = Math.min(0.26, vel * 0.055) * (0.4 + tight * 0.6);
-      v.gRub.gain.setTargetAtTime(rub, T, 0.03);
-      v.rubBP.frequency.setTargetAtTime((260 + dist * 260) * k, T, 0.05);
-      // squeak: velocity-gated triangle through a climbing bandpass, warbled
-      var sq = Math.min(0.17, vel * 0.045) * (0.15 + tight * 0.85);
-      v.gSq.gain.setTargetAtTime(sq, T, 0.045);
-      v.osc.frequency.setTargetAtTime((210 + dist * 340) * k, T, 0.055);
-      v.sqBP.frequency.setTargetAtTime((420 + dist * 480) * k, T, 0.055);
-      v.lg.gain.setTargetAtTime((6 + dist * 14) * k, T, 0.08);            // warble depth tracks pitch
-    } else {
-      if (last.dragging) {
-        // let-go: the stretch voice zips back home — pitch glides down, layers fade
-        var relTight = Math.min(last.dist / 3.5, 1);
-        v.gRub.gain.setTargetAtTime(Math.min(0.22, 0.05 + relTight * 0.17), T, 0.02);
-        v.gSq.gain.setTargetAtTime(Math.min(0.15, 0.03 + relTight * 0.12), T, 0.02);
-        v.osc.frequency.setTargetAtTime(160 * k, T, 0.09);
-        v.sqBP.frequency.setTargetAtTime(360 * k, T, 0.09);
-        v.rubBP.frequency.setTargetAtTime(240 * k, T, 0.09);
-        v.gRub.gain.setTargetAtTime(0, T + 0.1, 0.09);
-        v.gSq.gain.setTargetAtTime(0, T + 0.1, 0.09);
-      } else {
-        v.gRub.gain.setTargetAtTime(0, T, 0.05);
-        v.gSq.gain.setTargetAtTime(0, T, 0.05);
-      }
-    }
-    last.dist = dist; last.dragging = p.dragging ? 1 : 0;
-  };
-
-  // ---- the snap: the replica thwack — the one voice the randomizer leaves alone
-  window.__elasticSnap = function () {
-    var B = getBus(), c = B.ctx;
-    if (c.state !== "running") return;
-    var t0 = c.currentTime;
-
-    var osc = c.createOscillator(); osc.type = "triangle";
-    osc.frequency.setValueAtTime(200, t0);
-    osc.frequency.exponentialRampToValueAtTime(52, t0 + 0.095);
-    var lp0 = c.createBiquadFilter(); lp0.type = "lowpass"; lp0.frequency.value = 1100;
-    var og = c.createGain();
-    og.gain.setValueAtTime(0.0001, t0);
-    og.gain.exponentialRampToValueAtTime(0.48, t0 + 0.007);               // 7ms attack — thwack, no click
-    og.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.15);
-    osc.connect(lp0); lp0.connect(og); og.connect(B.input);
-    osc.start(t0); osc.stop(t0 + 0.18);
-
-    var len = Math.floor(c.sampleRate * 0.028), buf = c.createBuffer(1, len, c.sampleRate);
-    var data = buf.getChannelData(0);
-    for (var i = 0; i < len; i++) data[i] = (Math.random() * 2 - 1) * (1 - i / len);
-    var noise = c.createBufferSource(); noise.buffer = buf;
-    var lp = c.createBiquadFilter(); lp.type = "lowpass"; lp.frequency.value = 1500;
-    var ng = c.createGain();
-    ng.gain.setValueAtTime(0.0001, t0);
-    ng.gain.exponentialRampToValueAtTime(0.28, t0 + 0.004);
-    ng.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.05);
-    noise.connect(lp); lp.connect(ng); ng.connect(B.input);
-    noise.start(t0);
-  };
-})();
+   The historical grazing-angle repair still lives in face.js (drag-target
+   magnitude clamp + per-frame rate limit + non-finite reset), so the long stretch
+   can no longer spike the synth into the distorted-beep / stuck-hum failure. */
 
 (function () {
   "use strict";
@@ -324,11 +180,15 @@
   if (omouth) result.mouth = omouth;
 
   window.FACE_TWEAK = result;
-  // the voice roll: random faces get a per-load pitch anywhere in range (same
-  // seeded rng, so a shared ?seed URL reproduces the voice with the face); the
-  // classic default face sits at 0.5 → neutral, unshifted (its true pitch)
-  window.FACE_SOUND = MODE === "random" ? rng() : 0.5;
-  console.log("[tweaks] FACE_TWEAK =", JSON.stringify(result), "mode:", MODE);
+  // the pitch roll: random faces get a per-load pitch multiplier for the synth,
+  // ±2 semitones from the same seeded rng (so a shared ?seed URL reproduces the
+  // voice with the face); the classic default face stays at 1 → the true,
+  // unshifted original. face.js builds the synth at ctx.sampleRate / FACE_PITCH.
+  // The range is deliberately gentle: the compiled synth's DSP destabilises past
+  // roughly ±2 semitones (it rails full-scale when built much below ~42 kHz and
+  // the pull voice fades out much above ~54 kHz), so ±2 is the safe musical band.
+  window.FACE_PITCH = MODE === "random" ? Math.pow(2, ((rng() - 0.5) * 4) / 12) : 1;
+  console.log("[tweaks] FACE_TWEAK =", JSON.stringify(result), "mode:", MODE, "pitch:", window.FACE_PITCH.toFixed(3));
 
   // ---- "New Face" button ------------------------------------------------------
   // The palette is baked into the GLSL shader source when the engine boots, so a
