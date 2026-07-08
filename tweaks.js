@@ -61,20 +61,164 @@
   };
 })();
 
-/* ---- original sounds, new rules -------------------------------------------------
-   The engine's compiled Pure-Data synth (gloop / slosh / stretch / slap) plays at
-   its ORIGINAL volumes again — the custom rubber SFX kit that briefly replaced it
-   is gone. What keeps the old distortion bugs from coming back is the newest rule
-   set, which stays in force:
-   - face.js clamps the drag-target intersection (3.5-unit magnitude) AND
-     rate-limits its travel (~1.2 units/frame), so the grazing-angle singularity
-     can never spike a runaway value into the synth
-   - audio parameters are defensively clamped before every send; non-finite input
-     is zeroed and flags a dirty-reset ("init") on the next idle frame
-   - the page-wide soft-knee limiter above sits on the output, so hard pulls
-     still can't clip the speakers
-   face.js still calls window.__elasticAudio / window.__elasticSnap if defined;
-   they're simply no longer defined here. */
+/* ---- the replica kit -------------------------------------------------------------
+   Clean-room recreations of the DEFAULT sounds (the shipped mix: stretch while
+   pulling, the stretch voice again on let-go, slap on snap-back — gloop/slosh
+   stay retired). The compiled Pure-Data synth is muted entirely (face.js sends
+   vol_master:0), because its DSP lives inside the WASM where a bug can't be
+   fixed; these replicas are plain Web Audio we fully control, tuned to the
+   original character, and CANNOT be bugged into beeps or hums:
+
+   1. one master bus ending in a tanh soft-clip waveshaper — output is
+      MATHEMATICALLY bounded; overload saturates gushy instead of clipping
+      (the page-wide limiter above still sits behind it, belt & braces)
+   2. every AudioParam change is smoothed (setTargetAtTime / ramps) and every
+      one-shot fades in over a few ms — no discontinuities, no clicks
+   3. every voice gain is hard-capped in code before it's applied
+   4. the stretch voice rides stretch VELOCITY, so a held pull decays to
+      silence — a stuck hum is impossible by construction
+   5. non-finite input is discarded at the door
+
+   face.js feeds the clamped drag parameters here every frame
+   (window.__elasticAudio) and fires window.__elasticSnap on real snap-backs. */
+(function () {
+  if (typeof window.AudioContext === "undefined" && typeof window.webkitAudioContext === "undefined") return;
+
+  var ctx = null, bus = null, voice = null;
+  function getBus() {
+    if (bus) return bus;
+    ctx = new (window.AudioContext || window.webkitAudioContext)();
+    var sum = ctx.createGain();
+    var shaper = ctx.createWaveShaper();
+    var curve = new Float32Array(1024);
+    for (var i = 0; i < 1024; i++) {
+      var x = (i / 1023) * 4 - 2;                        // input -2..2
+      curve[i] = Math.tanh(x * 1.5) / Math.tanh(3);      // normalised soft knee
+    }
+    shaper.curve = curve;
+    shaper.oversample = "2x";
+    var out = ctx.createGain();
+    out.gain.value = 0.8;
+    sum.connect(shaper);
+    shaper.connect(out);
+    out.connect(ctx.destination);                        // → page limiter too
+    bus = { ctx: ctx, input: sum };
+    return bus;
+  }
+  function unlock() { getBus(); if (ctx.state !== "running") ctx.resume(); }
+  window.addEventListener("pointerdown", unlock, true);
+  window.addEventListener("touchstart", unlock, true);
+  window.addEventListener("keydown", unlock, true);
+
+  // ---- the stretch voice: granular rubber rub + tonal squeak -------------------
+  // The original stretch reads as two layers: a noisy friction rub and a squeaky
+  // resonance that climbs as the skin tightens. Both gains ride stretch velocity
+  // (rule 4) and everything glides smoothly (rule 2).
+  function getVoice() {
+    if (voice) return voice;
+    var B = getBus(), c = B.ctx;
+
+    // rub layer: looped noise through a resonant bandpass that climbs with stretch
+    var len = 2 * c.sampleRate, buf = c.createBuffer(1, len, c.sampleRate);
+    var d = buf.getChannelData(0);
+    for (var i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
+    var noise = c.createBufferSource(); noise.buffer = buf; noise.loop = true;
+    var rubBP = c.createBiquadFilter(); rubBP.type = "bandpass"; rubBP.frequency.value = 320; rubBP.Q.value = 6;
+    var rubG = c.createGain(); rubG.gain.value = 0;
+    noise.connect(rubBP); rubBP.connect(rubG); rubG.connect(B.input);
+    noise.start();
+
+    // squeak layer: a soft triangle whose pitch climbs steeply with the pull,
+    // rounded by its own bandpass so it stays rubbery instead of beepy
+    var sq = c.createOscillator(); sq.type = "triangle"; sq.frequency.value = 240;
+    var sqBP = c.createBiquadFilter(); sqBP.type = "bandpass"; sqBP.frequency.value = 480; sqBP.Q.value = 2.2;
+    var sqG = c.createGain(); sqG.gain.value = 0;
+    // a light 6Hz warble keeps the squeak organic, never a flat tone
+    var lfo = c.createOscillator(); lfo.frequency.value = 6;
+    var lg = c.createGain(); lg.gain.value = 0;
+    lfo.connect(lg); lg.connect(sq.frequency);
+    sq.connect(sqBP); sqBP.connect(sqG); sqG.connect(B.input);
+    sq.start(); lfo.start();
+
+    voice = { c: c, rubBP: rubBP, rubG: rubG, sq: sq, sqBP: sqBP, sqG: sqG, lg: lg };
+    return voice;
+  }
+
+  var last = { t: 0, dist: 0, dragging: 0 };
+  window.__elasticAudio = function (p) {
+    if (!isFinite(p.drag_distance) || !isFinite(p.dragging)) return;      // rule 5
+    if (!p.dragging && !last.dragging && !voice) return;                  // idle before the first pull
+    var v = getVoice(), c = v.c;
+    if (c.state !== "running") { last.dragging = p.dragging ? 1 : 0; return; }
+    var now = performance.now();
+    var dt = Math.min(Math.max((now - last.t) / 1000, 1 / 240), 0.1);
+    last.t = now;
+    var dist = Math.min(Math.abs(p.drag_distance), 4);                    // face.js clamps too
+    var vel = Math.min(Math.abs(dist - last.dist) / dt, 8);               // stretch speed, capped
+
+    var T = c.currentTime;
+    if (p.dragging) {
+      var tight = Math.min(dist / 3.5, 1);                                // 0 slack → 1 fully stretched
+      // rub: motion-driven friction, a little louder the tighter the skin (rules 3+4)
+      var rub = Math.min(0.26, vel * 0.055) * (0.4 + tight * 0.6);
+      v.rubG.gain.setTargetAtTime(rub, T, 0.03);
+      v.rubBP.frequency.setTargetAtTime(260 + dist * 260, T, 0.05);
+      // squeak: needs BOTH motion and tension, so slack wiggling stays quiet
+      var squeak = Math.min(0.17, vel * 0.045) * (0.15 + tight * 0.85);
+      v.sqG.gain.setTargetAtTime(squeak, T, 0.045);
+      v.sq.frequency.setTargetAtTime(210 + dist * 340, T, 0.055);
+      v.sqBP.frequency.setTargetAtTime(420 + dist * 480, T, 0.055);
+      v.lg.gain.setTargetAtTime(6 + dist * 14, T, 0.08);
+    } else {
+      if (last.dragging) {
+        // let-go = the stretch voice zipping back home: pitch glides down and
+        // the layers fade over ~0.35s — no gloopy boing (the shipped choice)
+        var relTight = Math.min(last.dist / 3.5, 1);
+        v.rubG.gain.setTargetAtTime(Math.min(0.22, 0.05 + relTight * 0.17), T, 0.02);
+        v.sqG.gain.setTargetAtTime(Math.min(0.15, 0.03 + relTight * 0.12), T, 0.02);
+        v.sq.frequency.setTargetAtTime(160, T, 0.09);
+        v.sqBP.frequency.setTargetAtTime(360, T, 0.09);
+        v.rubBP.frequency.setTargetAtTime(240, T, 0.09);
+        v.rubG.gain.setTargetAtTime(0, T + 0.1, 0.09);
+        v.sqG.gain.setTargetAtTime(0, T + 0.1, 0.09);
+      } else {
+        v.rubG.gain.setTargetAtTime(0, T, 0.05);
+        v.sqG.gain.setTargetAtTime(0, T, 0.05);
+      }
+    }
+    last.dist = dist; last.dragging = p.dragging ? 1 : 0;
+  };
+
+  // ---- the slap replica: low rubbery thwack + soft skin crack ------------------
+  window.__elasticSnap = function () {
+    var B = getBus(), c = B.ctx;
+    if (c.state !== "running") return;
+    var t0 = c.currentTime;
+
+    var osc = c.createOscillator(); osc.type = "triangle";
+    osc.frequency.setValueAtTime(200, t0);
+    osc.frequency.exponentialRampToValueAtTime(52, t0 + 0.095);
+    var lp0 = c.createBiquadFilter(); lp0.type = "lowpass"; lp0.frequency.value = 1100;
+    var og = c.createGain();
+    og.gain.setValueAtTime(0.0001, t0);
+    og.gain.exponentialRampToValueAtTime(0.48, t0 + 0.007);              // 7ms attack — thwack, no click
+    og.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.15);
+    osc.connect(lp0); lp0.connect(og); og.connect(B.input);
+    osc.start(t0); osc.stop(t0 + 0.17);
+
+    var len = Math.floor(c.sampleRate * 0.028), buf = c.createBuffer(1, len, c.sampleRate);
+    var data = buf.getChannelData(0);
+    for (var i = 0; i < len; i++) data[i] = (Math.random() * 2 - 1) * (1 - i / len);
+    var noise = c.createBufferSource(); noise.buffer = buf;
+    var lp = c.createBiquadFilter(); lp.type = "lowpass"; lp.frequency.value = 1500;
+    var ng = c.createGain();
+    ng.gain.setValueAtTime(0.0001, t0);
+    ng.gain.exponentialRampToValueAtTime(0.28, t0 + 0.004);
+    ng.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.05);
+    noise.connect(lp); lp.connect(ng); ng.connect(B.input);
+    noise.start(t0);
+  };
+})();
 
 (function () {
   "use strict";
