@@ -66,21 +66,29 @@
   };
 })();
 
-/* ---- the sound: the ElevenLabs kit ------------------------------------------------
-   The compiled Pure-Data synth is muted for good (face.js sends every vol_* as 0)
-   and the whole voice is three AI-generated samples (tools/sounds-generate.js,
-   ElevenLabs sound-effects API) living in sounds/:
+/* ---- the sound: an ElevenLabs voice + the real synth's own slap ------------------
+   The compiled Pure-Data synth is muted for good in the LIVE page (face.js sends
+   every vol_* as 0) but its "slap" layer — the actual original David Li / Dolphin
+   Club Audio sound — was captured straight from the same synth run headless in
+   Node (tools/render-snap.js drives face-asm.js directly: hv_facesynth_new_with_
+   options + hv_sendFloatToReceiver, no browser involved) and bounced to
+   sounds/snap.mp3. stretch/letgo are still ElevenLabs sound-effects samples
+   (tools/sounds-generate.js) living in sounds/:
      stretch.mp3 — loopable rubbery creak. Runs as a trimmed loop whose gain rides
                    pull VELOCITY (plus a JERK kick on quick reversals, so rubbing
                    the face back and forth reads as friction texture, not just a
                    flat hum), so it behaves like the original: sound while the
                    skin is moving, silence when you hold still. Its rate also eases
                    up slightly the further — and the more jerkily — you pull.
-     letgo.mp3   — latex creak snapping back, one-shot on release, louder and a
-                   touch deeper the more VICIOUS the stretch-and-release was
-                   (peak distance + peak speed of that grab, see `vicious()`).
-     snap.mp3    — sharp rubber-band slap, one-shot fired by face.js on real
-                   snap-backs, volume scaled the same way by `vicious()`.
+     letgo.mp3   — latex creak snapping back, one-shot on release, played fast
+                   (playbackRate) so it's a quick reflex, and force-completed the
+                   instant __elasticSnap's real impact lands (see `activeLetgo`)
+                   instead of trailing over the smack on its own schedule. Louder
+                   the more VICIOUS the stretch-and-release was (peak distance +
+                   peak speed of that grab, see `vicious()`).
+     snap.mp3    — the ORIGINAL synth's slap, rendered once by tools/render-snap.js
+                   (not regenerated at runtime) — one-shot fired by face.js on
+                   real snap-backs, volume scaled by `vicious()`.
 
    THE PITCH RANDOMIZER: every random face rolls window.FACE_PITCH (±5 semitones,
    same seeded rng as the colours — a shared ?seed URL reproduces the voice with
@@ -131,7 +139,7 @@
   // ---- load the kit (starts immediately; page works silently until it lands) --
   var kit = { stretch: null, letgo: null, snap: null };
   Object.keys(kit).forEach(function (name) {
-    fetch("sounds/" + name + ".mp3?v=2")
+    fetch("sounds/" + name + ".mp3?v=3")
       .then(function (r) { if (!r.ok) throw new Error(r.status); return r.arrayBuffer(); })
       .then(function (ab) { return ctx.decodeAudioData(ab); })
       .then(function (buf) { kit[name] = buf; })
@@ -162,7 +170,7 @@
   }
 
   function oneShot(buf, gain, rate) {
-    if (!buf || ctx.state !== "running") return;
+    if (!buf || ctx.state !== "running") return null;
     var t0 = ctx.currentTime;
     var src = ctx.createBufferSource();
     src.buffer = buf;
@@ -172,6 +180,7 @@
     g.gain.exponentialRampToValueAtTime(Math.max(0.001, Math.min(gain, 0.9)), t0 + 0.008);  // 8ms fade-in (rule 2)
     src.connect(g); g.connect(sum);
     src.start(t0);
+    return { src: src, g: g };
   }
 
   // peak stretch distance + speed seen since the current/last drag started —
@@ -179,6 +188,13 @@
   // pull-and-release actually was, not just a fixed loudness.
   var dragPeak = { dist: 0, vel: 0 };
   function vicious(peak) { return Math.min(1, (peak.dist / 3.5) * 0.55 + (peak.vel / 8) * 0.45); }
+
+  // the let-go creak plays right on release, but the real "impact" (the mesh
+  // physically snapping back past rest, __elasticSnap below) lands some
+  // physics-dependent moment later. Keep a handle on the playing letgo so
+  // the snap can force it to finish exactly when the impact hits, instead of
+  // the two overlapping or the creak trailing off on its own schedule.
+  var activeLetgo = null;
 
   var last = { t: 0, dist: 0, dragging: 0, vel: 0 };
   window.__elasticAudio = function (p) {
@@ -207,8 +223,15 @@
         L.g.gain.setTargetAtTime(0, T, 0.04);                             // release → loop fades fast
         if (last.dragging) {
           var v = vicious(dragPeak);
-          // let-go creak: louder + slightly deeper the more vicious the stretch-and-release was
-          oneShot(kit.letgo, 0.22 + v * 0.6, P() * (1.05 - v * 0.16));
+          // let-go creak: louder the more vicious the stretch-and-release was, and
+          // played fast (playbackRate, not just gain) so it's a quick snap-back
+          // reflex rather than a lingering boing — __elasticSnap below cuts it
+          // short anyway the instant the real impact lands.
+          activeLetgo = oneShot(kit.letgo, 0.22 + v * 0.6, P() * (1.4 - v * 0.2));
+          if (activeLetgo) {
+            var thisLetgo = activeLetgo;
+            activeLetgo.src.onended = function () { if (activeLetgo === thisLetgo) activeLetgo = null; };
+          }
         }
       }
     }
@@ -217,6 +240,15 @@
 
   // ---- the snap: fired by face.js on real snap-backs ---------------------------
   window.__elasticSnap = function () {
+    if (activeLetgo) {
+      // the impact just landed — force the still-playing letgo creak to
+      // finish right now instead of trailing over the smack (rule 2: fade,
+      // never a hard cut, so it's a fast completion, not a click)
+      var t0 = ctx.currentTime;
+      activeLetgo.g.gain.cancelScheduledValues(t0);
+      activeLetgo.g.gain.setTargetAtTime(0, t0, 0.006);
+      activeLetgo = null;
+    }
     var v = vicious(dragPeak);
     // sharp smack, volume scaled by how far/fast the pull-and-release was
     oneShot(kit.snap, 0.4 + v * 0.5, P() * (0.96 + v * 0.12));
