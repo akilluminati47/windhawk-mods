@@ -25,12 +25,13 @@
         ?seed=42              (repeatable random)
 
    Also in here:
-   - a soft-knee limiter patched in front of the engine's audio output, so hard
+   - a soft-knee limiter patched in front of the page's audio output, so hard
      pulls can't clip the speakers
-   - the pitch randomizer: one hand-built sound kit (the replica of the shipped
-     originals) whose whole voice is pitch-shifted per face — every random face
-     rolls its pitch on the same seed as its colours (window.FACE_SOUND); the
-     snap is deliberately left unshifted
+   - the sound: three ElevenLabs-generated samples (sounds/, regenerate with
+     tools/sounds-generate.js) behaving like the original — stretch creak while
+     pulling, wobbly boing on let-go, rubber-band slap on snap-backs — with a
+     per-face pitch randomizer (window.FACE_PITCH, ±5 semitones on the same seed
+     as the colours)
    - the on-screen "New Face" button (R key works too) — colours are baked into
      the shaders at boot, so it reloads with a fresh ?seed
    ============================================================================= */
@@ -65,31 +66,146 @@
   };
 })();
 
-/* ---- the sound: the authentic synth, pitch-randomized ---------------------------
-   The sound is now the REAL Elastic Man audio again — David Li / Dolphin Club's
-   compiled Pure-Data synth (face-wasm.wasm), driven by face.js at its original
-   volumes (gloop / slosh / stretch while pulling, slap on the snap-back). The
-   clean-room Web Audio replicas that used to live here are gone; this file no
-   longer synthesises anything. What stays is the limiter above (belt & braces on
-   the synth's output) and the two things the colour module sets for the engine:
-   the palette (window.FACE_TWEAK) and the per-load PITCH (window.FACE_PITCH).
+/* ---- the sound: the ElevenLabs kit ------------------------------------------------
+   The compiled Pure-Data synth is muted for good (face.js sends every vol_* as 0)
+   and the whole voice is three AI-generated samples (tools/sounds-generate.js,
+   ElevenLabs sound-effects API) living in sounds/:
+     stretch.mp3 — loopable rubbery creak. Runs as a trimmed loop whose gain rides
+                   pull VELOCITY, so it behaves like the original: sound while the
+                   skin is moving, silence when you hold still. Its rate also eases
+                   up slightly the further you pull.
+     letgo.mp3   — wobbly rubber boing, one-shot on release, louder and a touch
+                   deeper the bigger the pull.
+     snap.mp3    — rubber-band slap, one-shot fired by face.js on real snap-backs.
 
-   THE PITCH RANDOMIZER: the synth is a Heavy/PD patch whose oscillators run in
-   absolute Hz at whatever sample rate it's built with. face.js now builds it at
-   ctx.sampleRate / FACE_PITCH, so its whole output plays back pitch-shifted by
-   FACE_PITCH — a clean sample-rate shift, no resampling DSP, no artifacts. Every
-   voice moves together (stretch, gloop, slosh, snap), and higher-pitched faces
-   also stretch a touch snappier (pitch and envelope-time scale together, like a
-   smaller creature). The classic-Morty default is FACE_PITCH 1 -> the true,
-   unshifted original. Random faces roll +/-2 semitones on the same seeded rng as
-   the colours, so a shared ?seed URL reproduces the voice with the face. The
-   range is kept gentle on purpose: the compiled synth's DSP destabilises past
-   about +/-2 semitones (rails when built far below ~42 kHz, the pull voice fades
-   far above ~54 kHz), so +/-2 is the safe musical band around 48 kHz.
+   THE PITCH RANDOMIZER: every random face rolls window.FACE_PITCH (±5 semitones,
+   same seeded rng as the colours — a shared ?seed URL reproduces the voice with
+   the face) and it multiplies the playbackRate of ALL THREE samples. Classic
+   Morty stays at 1 → the samples exactly as generated. Samples don't have the
+   compiled synth's stability limits, so the range is wide and musical.
 
-   The historical grazing-angle repair still lives in face.js (drag-target
-   magnitude clamp + per-frame rate limit + non-finite reset), so the long stretch
-   can no longer spike the synth into the distorted-beep / stuck-hum failure. */
+   THE RULES (kept from every previous kit — why this can't clip or hard-bloop):
+   1. one master bus ending in a tanh soft-clip waveshaper — output is
+      MATHEMATICALLY bounded (the page limiter above still sits behind it)
+   2. every gain change is smoothed and every one-shot fades in over a few ms
+   3. every gain is hard-capped in code
+   4. the stretch loop rides VELOCITY, so a held pull decays to silence
+   5. non-finite input is discarded at the door
+   Missing/undecodable samples degrade to silence, never to an exception.
+
+   face.js feeds the clamped drag parameters here every frame
+   (window.__elasticAudio) and fires window.__elasticSnap on real snap-backs. */
+(function () {
+  if (typeof window.AudioContext === "undefined" && typeof window.webkitAudioContext === "undefined") return;
+
+  var ctx = new (window.AudioContext || window.webkitAudioContext)();   // created suspended; resumed on first gesture
+  var pVal = null;
+  function P() {                                       // the per-load pitch multiplier, read lazily once
+    if (pVal === null) {
+      var v = +window.FACE_PITCH;
+      pVal = isFinite(v) && v > 0.25 && v < 4 ? v : 1;
+    }
+    return pVal;
+  }
+
+  // ---- master bus: sum → tanh soft-clip → out → destination (→ page limiter) --
+  var sum = ctx.createGain();
+  (function () {
+    var shaper = ctx.createWaveShaper();
+    var curve = new Float32Array(1024);
+    for (var i = 0; i < 1024; i++) {
+      var x = (i / 1023) * 4 - 2;                      // input -2..2
+      curve[i] = Math.tanh(x * 1.5) / Math.tanh(3);    // normalised soft knee
+    }
+    shaper.curve = curve;
+    shaper.oversample = "2x";
+    var out = ctx.createGain();
+    out.gain.value = 0.85;
+    sum.connect(shaper); shaper.connect(out); out.connect(ctx.destination);
+  })();
+
+  // ---- load the kit (starts immediately; page works silently until it lands) --
+  var kit = { stretch: null, letgo: null, snap: null };
+  Object.keys(kit).forEach(function (name) {
+    fetch("sounds/" + name + ".mp3?v=1")
+      .then(function (r) { if (!r.ok) throw new Error(r.status); return r.arrayBuffer(); })
+      .then(function (ab) { return ctx.decodeAudioData(ab); })
+      .then(function (buf) { kit[name] = buf; })
+      .catch(function (e) { console.warn("[sound] " + name + " unavailable:", e && e.message); });
+  });
+
+  function unlock() { if (ctx.state !== "running") ctx.resume(); }
+  window.addEventListener("pointerdown", unlock, true);
+  window.addEventListener("touchstart", unlock, true);
+  window.addEventListener("keydown", unlock, true);
+
+  // ---- the stretch loop: starts once, gain rides velocity ----------------------
+  var loop = null;
+  function getLoop() {
+    if (loop || !kit.stretch) return loop;
+    var src = ctx.createBufferSource();
+    src.buffer = kit.stretch;
+    src.loop = true;
+    // trim the loop to the middle of the sample so the mp3's edges never seam
+    src.loopStart = kit.stretch.duration * 0.12;
+    src.loopEnd = kit.stretch.duration * 0.88;
+    src.playbackRate.value = P();
+    var g = ctx.createGain(); g.gain.value = 0;
+    src.connect(g); g.connect(sum);
+    src.start(0, src.loopStart);
+    loop = { src: src, g: g };
+    return loop;
+  }
+
+  function oneShot(buf, gain, rate) {
+    if (!buf || ctx.state !== "running") return;
+    var t0 = ctx.currentTime;
+    var src = ctx.createBufferSource();
+    src.buffer = buf;
+    src.playbackRate.value = rate;
+    var g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t0);
+    g.gain.exponentialRampToValueAtTime(Math.max(0.001, Math.min(gain, 0.9)), t0 + 0.008);  // 8ms fade-in (rule 2)
+    src.connect(g); g.connect(sum);
+    src.start(t0);
+  }
+
+  var last = { t: 0, dist: 0, dragging: 0 };
+  window.__elasticAudio = function (p) {
+    if (!isFinite(p.drag_distance) || !isFinite(p.dragging)) return;      // rule 5
+    if (!p.dragging && !last.dragging) return;                            // idle
+    var now = performance.now();
+    var dt = Math.min(Math.max((now - last.t) / 1000, 1 / 240), 0.1);
+    last.t = now;
+    var dist = Math.min(Math.abs(p.drag_distance), 4);                    // face.js clamps too
+    var vel = Math.min(Math.abs(dist - last.dist) / dt, 8);               // stretch speed, capped
+
+    var L = getLoop();
+    if (L && ctx.state === "running") {
+      var T = ctx.currentTime;
+      if (p.dragging) {
+        var tight = Math.min(dist / 3.5, 1);
+        // gain rides velocity, weighted by how stretched we already are (rules 3+4)
+        var target = Math.min(0.85, vel * 0.22) * (0.35 + tight * 0.65);
+        L.g.gain.setTargetAtTime(target, T, 0.035);
+        L.src.playbackRate.setTargetAtTime(P() * (0.9 + tight * 0.35), T, 0.06);
+      } else {
+        L.g.gain.setTargetAtTime(0, T, 0.04);                             // release → loop fades fast
+        if (last.dragging) {
+          var relTight = Math.min(last.dist / 3.5, 1);
+          // let-go boing: louder + slightly deeper for bigger pulls
+          oneShot(kit.letgo, 0.25 + relTight * 0.55, P() * (1.06 - relTight * 0.18));
+        }
+      }
+    }
+    last.dist = dist; last.dragging = p.dragging ? 1 : 0;
+  };
+
+  // ---- the snap: fired by face.js on real snap-backs ---------------------------
+  window.__elasticSnap = function () {
+    oneShot(kit.snap, 0.85, P());
+  };
+})();
 
 (function () {
   "use strict";
@@ -180,14 +296,12 @@
   if (omouth) result.mouth = omouth;
 
   window.FACE_TWEAK = result;
-  // the pitch roll: random faces get a per-load pitch multiplier for the synth,
-  // ±2 semitones from the same seeded rng (so a shared ?seed URL reproduces the
-  // voice with the face); the classic default face stays at 1 → the true,
-  // unshifted original. face.js builds the synth at ctx.sampleRate / FACE_PITCH.
-  // The range is deliberately gentle: the compiled synth's DSP destabilises past
-  // roughly ±2 semitones (it rails full-scale when built much below ~42 kHz and
-  // the pull voice fades out much above ~54 kHz), so ±2 is the safe musical band.
-  window.FACE_PITCH = MODE === "random" ? Math.pow(2, ((rng() - 0.5) * 4) / 12) : 1;
+  // the pitch roll: random faces get a per-load pitch multiplier, ±5 semitones
+  // from the same seeded rng (so a shared ?seed URL reproduces the voice with
+  // the face); the classic default face stays at 1 → the samples as generated.
+  // It scales the playbackRate of all three ElevenLabs samples in the sound
+  // module above — samples have no synth stability limits, so the range is wide.
+  window.FACE_PITCH = MODE === "random" ? Math.pow(2, ((rng() - 0.5) * 10) / 12) : 1;
   console.log("[tweaks] FACE_TWEAK =", JSON.stringify(result), "mode:", MODE, "pitch:", window.FACE_PITCH.toFixed(3));
 
   // ---- "New Face" button ------------------------------------------------------

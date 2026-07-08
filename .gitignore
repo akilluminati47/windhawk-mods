@@ -1,2 +1,5 @@
 .claude/
 .wrangler/
+
+# secrets
+.elevenlabs-key
