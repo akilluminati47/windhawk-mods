@@ -27,9 +27,10 @@
    Also in here:
    - a soft-knee limiter patched in front of the engine's audio output, so hard
      pulls can't clip the speakers
-   - the voice range: two hand-built sound kits (replica ↔ rubber remix) as the
-     poles of one morphable synth — every random face rolls its voice between
-     them on the same seed as its colours (window.FACE_SOUND)
+   - the pitch randomizer: one hand-built sound kit (the replica of the shipped
+     originals) whose whole voice is pitch-shifted per face — every random face
+     rolls its pitch on the same seed as its colours (window.FACE_SOUND); the
+     snap is deliberately left unshifted
    - the on-screen "New Face" button (R key works too) — colours are baked into
      the shaders at boot, so it reloads with a fresh ?seed
    ============================================================================= */
@@ -64,28 +65,29 @@
   };
 })();
 
-/* ---- the voice range -------------------------------------------------------------
-   TWO sound kits live here as the poles of one morphable synth, and every face
-   rolls its voice between them (window.FACE_SOUND, set by the colour module
-   below — seeded, so a shared ?seed URL reproduces the voice with the face):
-     0.0 = the REPLICA kit — clean-room recreation of the shipped defaults
-           (friction rub + climbing squeak, stretch-zip on let-go, thwack slap)
-     1.0 = the RUBBER-REMIX kit — the custom set (dual creak formants + low
-           warbling tension body, pitch-wobble boing on let-go, softer thwap)
-   The fresh classic-Morty load stays at 0 (default face, default voice); every
-   New Face / death / shared seed lands somewhere on the dial. The compiled
-   Pure-Data synth stays muted for good (face.js sends vol_master:0).
+/* ---- the sound: the replica kit, pitch-randomized ---------------------------------
+   ONE hand-built kit lives here — the clean-room REPLICA of the shipped originals
+   (friction rub + climbing squeak while pulling, the same voice zipping home on
+   let-go, a thwack on the snap-back). The compiled Pure-Data synth stays muted for
+   good (face.js sends vol_master:0): its DSP lived inside the WASM where a bug
+   couldn't be fixed, so we own the sound instead.
 
-   THE RULES (why no roll of the dial can ever clip or hard-bloop):
+   THE RANDOMIZER: every random face rolls a per-load PITCH (window.FACE_SOUND, set
+   by the colour module below from the same seeded rng as the palette — so a shared
+   ?seed URL reproduces the voice with the face). It multiplies every frequency in
+   the stretch + let-go voice, spreading the original's character ±8 semitones
+   around its true pitch. The classic-Morty default sits at neutral (unshifted).
+   The SNAP is deliberately left out of the randomizer — it's the one constant
+   across every face, so a yank always lands the same thwack.
+
+   THE RULES (why no pitch can ever clip or hard-bloop):
    1. one master bus ending in a tanh soft-clip waveshaper — output is
       MATHEMATICALLY bounded; overload saturates gushy instead of clipping
       (the page-wide limiter above still sits behind it, belt & braces)
    2. every AudioParam change is smoothed (setTargetAtTime / ramps) and every
       one-shot fades in over a few ms — no discontinuities, no clicks
-   3. every voice gain is hard-capped in code, at every morph position
-   4. the stretch layers ride stretch VELOCITY, so a held pull decays to
-      near-silence (the remix pole keeps its soft ≤0.11 tension body while
-      dragging, by design — it releases with the pull)
+   3. every voice gain is hard-capped in code, at every pitch
+   4. the stretch layers ride stretch VELOCITY, so a held pull decays to silence
    5. non-finite input is discarded at the door
 
    face.js feeds the clamped drag parameters here every frame
@@ -93,15 +95,15 @@
 (function () {
   if (typeof window.AudioContext === "undefined" && typeof window.webkitAudioContext === "undefined") return;
 
-  var ctx = null, bus = null, voice = null, mVal = null;
-  function M() {                                        // the morph dial, read lazily once
-    if (mVal === null) {
+  var ctx = null, bus = null, voice = null, pVal = null;
+  function P() {                                        // the per-load pitch multiplier, read lazily once
+    if (pVal === null) {
       var v = +window.FACE_SOUND;
-      mVal = isFinite(v) ? Math.max(0, Math.min(1, v)) : 0;
+      var s = isFinite(v) ? Math.max(0, Math.min(1, v)) : 0.5;
+      pVal = Math.pow(2, ((s - 0.5) * 16) / 12);        // ±8 semitones, 0.5 = unshifted
     }
-    return mVal;
+    return pVal;
   }
-  function mix(a, b) { return a + (b - a) * M(); }
 
   function getBus() {
     if (bus) return bus;
@@ -128,37 +130,33 @@
   window.addEventListener("touchstart", unlock, true);
   window.addEventListener("keydown", unlock, true);
 
-  // ---- the stretch voice: a superset graph both kits share ---------------------
-  //   noise → bandA → gA   the rub (replica) / first creak formant (remix)
-  //   noise → bandB → gB   the second creak formant — remix-only, gain scales with m
-  //   osc   → tonalBP → gT the squeak (replica) ↔ the low tension body (remix)
-  //   lfo   → osc.freq     organic warble on the tonal layer, both kits
+  // ---- the stretch voice: the replica kit, every frequency scaled by P() -------
+  //   noise → rubBP → gRub   the friction rub (a resonant formant that climbs)
+  //   osc   → sqBP  → gSq     the rounded triangle squeak (warbled so it never
+  //                           reads as a flat beep)
   function getVoice() {
     if (voice) return voice;
-    var B = getBus(), c = B.ctx;
+    var B = getBus(), c = B.ctx, k = P();
 
     var len = 2 * c.sampleRate, buf = c.createBuffer(1, len, c.sampleRate);
     var d = buf.getChannelData(0);
     for (var i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
     var noise = c.createBufferSource(); noise.buffer = buf; noise.loop = true;
-    var bandA = c.createBiquadFilter(); bandA.type = "bandpass"; bandA.frequency.value = mix(320, 220); bandA.Q.value = mix(6, 5);
-    var gA = c.createGain(); gA.gain.value = 0;
-    var bandB = c.createBiquadFilter(); bandB.type = "bandpass"; bandB.frequency.value = 560; bandB.Q.value = 7;
-    var gB = c.createGain(); gB.gain.value = 0;
-    noise.connect(bandA); bandA.connect(gA); gA.connect(B.input);
-    noise.connect(bandB); bandB.connect(gB); gB.connect(B.input);
+    var rubBP = c.createBiquadFilter(); rubBP.type = "bandpass"; rubBP.frequency.value = 320 * k; rubBP.Q.value = 6;
+    var gRub = c.createGain(); gRub.gain.value = 0;
+    noise.connect(rubBP); rubBP.connect(gRub); gRub.connect(B.input);
     noise.start();
 
-    var osc = c.createOscillator(); osc.type = "triangle"; osc.frequency.value = mix(240, 50);
-    var tonalBP = c.createBiquadFilter(); tonalBP.type = "bandpass"; tonalBP.frequency.value = mix(480, 220); tonalBP.Q.value = mix(2.2, 0.8);
-    var gT = c.createGain(); gT.gain.value = 0;
-    var lfo = c.createOscillator(); lfo.frequency.value = mix(6, 4.2);
+    var osc = c.createOscillator(); osc.type = "triangle"; osc.frequency.value = 240 * k;
+    var sqBP = c.createBiquadFilter(); sqBP.type = "bandpass"; sqBP.frequency.value = 480 * k; sqBP.Q.value = 2.2;
+    var gSq = c.createGain(); gSq.gain.value = 0;
+    var lfo = c.createOscillator(); lfo.frequency.value = 6;
     var lg = c.createGain(); lg.gain.value = 0;
     lfo.connect(lg); lg.connect(osc.frequency);
-    osc.connect(tonalBP); tonalBP.connect(gT); gT.connect(B.input);
+    osc.connect(sqBP); sqBP.connect(gSq); gSq.connect(B.input);
     osc.start(); lfo.start();
 
-    voice = { c: c, bandA: bandA, gA: gA, bandB: bandB, gB: gB, osc: osc, tonalBP: tonalBP, gT: gT, lg: lg };
+    voice = { c: c, rubBP: rubBP, gRub: gRub, osc: osc, sqBP: sqBP, gSq: gSq, lg: lg };
     return voice;
   }
 
@@ -166,7 +164,7 @@
   window.__elasticAudio = function (p) {
     if (!isFinite(p.drag_distance) || !isFinite(p.dragging)) return;      // rule 5
     if (!p.dragging && !last.dragging && !voice) return;                  // idle before the first pull
-    var v = getVoice(), c = v.c;
+    var v = getVoice(), c = v.c, k = P();
     if (c.state !== "running") { last.dragging = p.dragging ? 1 : 0; return; }
     var now = performance.now();
     var dt = Math.min(Math.max((now - last.t) / 1000, 1 / 240), 0.1);
@@ -177,82 +175,49 @@
     var T = c.currentTime;
     if (p.dragging) {
       var tight = Math.min(dist / 3.5, 1);
-      // noise layers (rules 3+4): motion-driven, tension-weighted
-      var rub = Math.min(mix(0.26, 0.28), vel * mix(0.055, 0.06)) * (mix(0.4, 0.35) + tight * mix(0.6, 0.65));
-      v.gA.gain.setTargetAtTime(rub, T, 0.03);
-      v.bandA.frequency.setTargetAtTime(mix(260, 180) + dist * mix(260, 95), T, 0.05);
-      v.gB.gain.setTargetAtTime(M() * rub * 0.55, T, 0.045);
-      v.bandB.frequency.setTargetAtTime(430 + dist * 210, T, 0.05);
-      // tonal layer: squeak (velocity-gated) ↔ tension body (distance-bedded)
-      var tonal = mix(Math.min(0.17, vel * 0.045) * (0.15 + tight * 0.85),
-                      Math.min(0.11, 0.02 + dist * 0.028));
-      v.gT.gain.setTargetAtTime(tonal, T, 0.045);
-      v.osc.frequency.setTargetAtTime(mix(210, 46) + dist * mix(340, 16), T, 0.055);
-      v.tonalBP.frequency.setTargetAtTime(mix(420, 240) + dist * mix(480, 60), T, 0.055);
-      v.lg.gain.setTargetAtTime(mix(6, 1.5) + dist * mix(14, 3.5), T, 0.08);
+      // rub (rules 3+4): motion-driven, tension-weighted; formant climbs with pull
+      var rub = Math.min(0.26, vel * 0.055) * (0.4 + tight * 0.6);
+      v.gRub.gain.setTargetAtTime(rub, T, 0.03);
+      v.rubBP.frequency.setTargetAtTime((260 + dist * 260) * k, T, 0.05);
+      // squeak: velocity-gated triangle through a climbing bandpass, warbled
+      var sq = Math.min(0.17, vel * 0.045) * (0.15 + tight * 0.85);
+      v.gSq.gain.setTargetAtTime(sq, T, 0.045);
+      v.osc.frequency.setTargetAtTime((210 + dist * 340) * k, T, 0.055);
+      v.sqBP.frequency.setTargetAtTime((420 + dist * 480) * k, T, 0.055);
+      v.lg.gain.setTargetAtTime((6 + dist * 14) * k, T, 0.08);            // warble depth tracks pitch
     } else {
       if (last.dragging) {
-        // let-go crossfade: the replica end zips the stretch voice back home,
-        // the remix end hands off to the boing — weights sum to one dial
-        var relTight = Math.min(last.dist / 3.5, 1), zip = 1 - M();
-        v.gA.gain.setTargetAtTime(zip * Math.min(0.22, 0.05 + relTight * 0.17), T, 0.02);
-        v.gT.gain.setTargetAtTime(zip * Math.min(0.15, 0.03 + relTight * 0.12), T, 0.02);
-        v.gB.gain.setTargetAtTime(0, T, 0.05);
-        v.osc.frequency.setTargetAtTime(mix(160, 60), T, 0.09);
-        v.tonalBP.frequency.setTargetAtTime(mix(360, 220), T, 0.09);
-        v.bandA.frequency.setTargetAtTime(mix(240, 190), T, 0.09);
-        v.gA.gain.setTargetAtTime(0, T + 0.1, 0.09);
-        v.gT.gain.setTargetAtTime(0, T + 0.1, 0.09);
-        if (M() > 0.02) boing(last.dist);
+        // let-go: the stretch voice zips back home — pitch glides down, layers fade
+        var relTight = Math.min(last.dist / 3.5, 1);
+        v.gRub.gain.setTargetAtTime(Math.min(0.22, 0.05 + relTight * 0.17), T, 0.02);
+        v.gSq.gain.setTargetAtTime(Math.min(0.15, 0.03 + relTight * 0.12), T, 0.02);
+        v.osc.frequency.setTargetAtTime(160 * k, T, 0.09);
+        v.sqBP.frequency.setTargetAtTime(360 * k, T, 0.09);
+        v.rubBP.frequency.setTargetAtTime(240 * k, T, 0.09);
+        v.gRub.gain.setTargetAtTime(0, T + 0.1, 0.09);
+        v.gSq.gain.setTargetAtTime(0, T + 0.1, 0.09);
       } else {
-        v.gA.gain.setTargetAtTime(0, T, 0.05);
-        v.gB.gain.setTargetAtTime(0, T, 0.05);
-        v.gT.gain.setTargetAtTime(0, T, 0.05);
+        v.gRub.gain.setTargetAtTime(0, T, 0.05);
+        v.gSq.gain.setTargetAtTime(0, T, 0.05);
       }
     }
     last.dist = dist; last.dragging = p.dragging ? 1 : 0;
   };
 
-  // ---- release boing (the remix pole): pitch-wobbling glub, gain rides the dial
-  function boing(dist) {
-    var B = getBus(), c = B.ctx;
-    if (c.state !== "running") return;
-    var t0 = c.currentTime;
-    var depth = 0.25 + Math.min(dist / 4, 1) * 0.75;
-    var f0 = 150 - 55 * depth;
-    var osc = c.createOscillator(); osc.type = "sine";
-    osc.frequency.setValueAtTime(f0, t0);
-    var wob = c.createOscillator(); wob.type = "sine";
-    wob.frequency.setValueAtTime(9 + 5 * depth, t0);
-    wob.frequency.exponentialRampToValueAtTime(4, t0 + 0.6);
-    var wg = c.createGain();
-    wg.gain.setValueAtTime(f0 * 0.45, t0);
-    wg.gain.exponentialRampToValueAtTime(0.5, t0 + 0.6);
-    wob.connect(wg); wg.connect(osc.frequency);
-    var lp = c.createBiquadFilter(); lp.type = "lowpass"; lp.frequency.value = 900;
-    var g = c.createGain();
-    g.gain.setValueAtTime(0.0001, t0);
-    g.gain.exponentialRampToValueAtTime(Math.max(0.0002, M() * Math.min(0.34, 0.06 + 0.28 * depth)), t0 + 0.02);
-    g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.65);
-    osc.connect(lp); lp.connect(g); g.connect(B.input);
-    osc.start(t0); osc.stop(t0 + 0.7);
-    wob.start(t0); wob.stop(t0 + 0.7);
-  }
-
-  // ---- the slap: thwack (replica) ↔ thwap (remix), lerped like everything else
+  // ---- the snap: the replica thwack — the one voice the randomizer leaves alone
   window.__elasticSnap = function () {
     var B = getBus(), c = B.ctx;
     if (c.state !== "running") return;
     var t0 = c.currentTime;
 
     var osc = c.createOscillator(); osc.type = "triangle";
-    osc.frequency.setValueAtTime(mix(200, 230), t0);
-    osc.frequency.exponentialRampToValueAtTime(mix(52, 50), t0 + mix(0.095, 0.1));
-    var lp0 = c.createBiquadFilter(); lp0.type = "lowpass"; lp0.frequency.value = mix(1100, 1200);
+    osc.frequency.setValueAtTime(200, t0);
+    osc.frequency.exponentialRampToValueAtTime(52, t0 + 0.095);
+    var lp0 = c.createBiquadFilter(); lp0.type = "lowpass"; lp0.frequency.value = 1100;
     var og = c.createGain();
     og.gain.setValueAtTime(0.0001, t0);
-    og.gain.exponentialRampToValueAtTime(mix(0.48, 0.5), t0 + 0.007);     // 7ms attack — thwack, no click
-    og.gain.exponentialRampToValueAtTime(0.0001, t0 + mix(0.15, 0.16));
+    og.gain.exponentialRampToValueAtTime(0.48, t0 + 0.007);               // 7ms attack — thwack, no click
+    og.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.15);
     osc.connect(lp0); lp0.connect(og); og.connect(B.input);
     osc.start(t0); osc.stop(t0 + 0.18);
 
@@ -260,10 +225,10 @@
     var data = buf.getChannelData(0);
     for (var i = 0; i < len; i++) data[i] = (Math.random() * 2 - 1) * (1 - i / len);
     var noise = c.createBufferSource(); noise.buffer = buf;
-    var lp = c.createBiquadFilter(); lp.type = "lowpass"; lp.frequency.value = mix(1500, 1400);
+    var lp = c.createBiquadFilter(); lp.type = "lowpass"; lp.frequency.value = 1500;
     var ng = c.createGain();
     ng.gain.setValueAtTime(0.0001, t0);
-    ng.gain.exponentialRampToValueAtTime(mix(0.28, 0.3), t0 + 0.004);
+    ng.gain.exponentialRampToValueAtTime(0.28, t0 + 0.004);
     ng.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.05);
     noise.connect(lp); lp.connect(ng); ng.connect(B.input);
     noise.start(t0);
@@ -359,10 +324,10 @@
   if (omouth) result.mouth = omouth;
 
   window.FACE_TWEAK = result;
-  // the voice roll: random faces land anywhere on the replica↔remix dial (same
-  // seeded rng, so a shared ?seed URL reproduces the voice with the face);
-  // the classic default face keeps the pure replica voice
-  window.FACE_SOUND = MODE === "random" ? rng() : 0;
+  // the voice roll: random faces get a per-load pitch anywhere in range (same
+  // seeded rng, so a shared ?seed URL reproduces the voice with the face); the
+  // classic default face sits at 0.5 → neutral, unshifted (its true pitch)
+  window.FACE_SOUND = MODE === "random" ? rng() : 0.5;
   console.log("[tweaks] FACE_TWEAK =", JSON.stringify(result), "mode:", MODE);
 
   // ---- "New Face" button ------------------------------------------------------
