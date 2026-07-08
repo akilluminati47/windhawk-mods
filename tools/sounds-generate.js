@@ -15,6 +15,7 @@
 "use strict";
 const fs = require("fs");
 const path = require("path");
+const { execFileSync, spawnSync } = require("child_process");
 
 const ROOT = path.join(__dirname, "..");
 const OUT_DIR = path.join(ROOT, "sounds");
@@ -47,19 +48,43 @@ const SOUNDS = [
     name: "letgo",
     dur: 0.9,
     pi: 0.85,
+    peakDb: -3,
     prompt:
-      "Stretched elastic rubber released and springing back with a wet wobbly boing, " +
-      "jiggling rubbery wobble decaying quickly to silence, cartoonish springy jelly recoil, short",
+      "Stretched latex rubber skin recoiling and snapping back into place, the same " +
+      "squeaky rubbery friction creak texture as a taut balloon skin but running quickly " +
+      "in reverse, tight elastic release with a brief springy flutter at the very end, " +
+      "dry and tactile, no cartoon boing, no jelly wobble, short",
   },
   {
     name: "snap",
-    dur: 0.6,
-    pi: 0.9,
+    dur: 0.5,
+    pi: 0.95,
+    peakDb: -1,
     prompt:
-      "Sharp rubber band snapping against skin, punchy elastic slap thwack, " +
-      "tight dry impact with instant decay, no reverb, single hit",
+      "Single sharp dry rubber band slap against bare skin, very loud punchy smack with a " +
+      "hard crisp transient attack, tight percussive thwack, forceful high-energy impact, " +
+      "no reverb, no tail, instant decay",
   },
 ];
+
+// Re-encode to a consistent peak level so API loudness variance (esp. on short
+// one-shots like snap) can't leave a sample nearly inaudible at runtime.
+function normalize(outPath, targetPeakDb) {
+  try { execFileSync("ffmpeg", ["-version"], { stdio: "ignore" }); }
+  catch (e) { console.warn("  (ffmpeg not found — skipping loudness normalization)"); return; }
+
+  const probe = spawnSync("ffmpeg", ["-i", outPath, "-af", "volumedetect", "-f", "null", "-"], { encoding: "utf8" });
+  const report = (probe.stderr || "") + (probe.stdout || "");
+  const m = report.match(/max_volume:\s*(-?\d+(\.\d+)?) dB/);
+  if (!m) { console.warn("  (couldn't measure loudness — skipping normalization)"); return; }
+  const maxDb = parseFloat(m[1]);
+  const gainDb = targetPeakDb - maxDb;
+  if (Math.abs(gainDb) < 0.3) return; // already close enough
+  const tmpPath = outPath + ".tmp.mp3";
+  execFileSync("ffmpeg", ["-y", "-i", outPath, "-af", `volume=${gainDb}dB`, tmpPath], { stdio: "ignore" });
+  fs.renameSync(tmpPath, outPath);
+  console.log("  norm  gain " + gainDb.toFixed(1) + "dB (peak was " + maxDb.toFixed(1) + "dB -> " + targetPeakDb + "dB)");
+}
 
 async function generate(sound) {
   const outPath = path.join(OUT_DIR, sound.name + ".mp3");
@@ -81,6 +106,7 @@ async function generate(sound) {
   const buf = Buffer.from(await resp.arrayBuffer());
   fs.writeFileSync(outPath, buf);
   console.log("  saved " + sound.name + ".mp3 (" + buf.length + " bytes)");
+  if (sound.peakDb !== undefined) normalize(outPath, sound.peakDb);
 }
 
 (async () => {

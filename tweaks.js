@@ -71,12 +71,16 @@
    and the whole voice is three AI-generated samples (tools/sounds-generate.js,
    ElevenLabs sound-effects API) living in sounds/:
      stretch.mp3 — loopable rubbery creak. Runs as a trimmed loop whose gain rides
-                   pull VELOCITY, so it behaves like the original: sound while the
+                   pull VELOCITY (plus a JERK kick on quick reversals, so rubbing
+                   the face back and forth reads as friction texture, not just a
+                   flat hum), so it behaves like the original: sound while the
                    skin is moving, silence when you hold still. Its rate also eases
-                   up slightly the further you pull.
-     letgo.mp3   — wobbly rubber boing, one-shot on release, louder and a touch
-                   deeper the bigger the pull.
-     snap.mp3    — rubber-band slap, one-shot fired by face.js on real snap-backs.
+                   up slightly the further — and the more jerkily — you pull.
+     letgo.mp3   — latex creak snapping back, one-shot on release, louder and a
+                   touch deeper the more VICIOUS the stretch-and-release was
+                   (peak distance + peak speed of that grab, see `vicious()`).
+     snap.mp3    — sharp rubber-band slap, one-shot fired by face.js on real
+                   snap-backs, volume scaled the same way by `vicious()`.
 
    THE PITCH RANDOMIZER: every random face rolls window.FACE_PITCH (±5 semitones,
    same seeded rng as the colours — a shared ?seed URL reproduces the voice with
@@ -127,7 +131,7 @@
   // ---- load the kit (starts immediately; page works silently until it lands) --
   var kit = { stretch: null, letgo: null, snap: null };
   Object.keys(kit).forEach(function (name) {
-    fetch("sounds/" + name + ".mp3?v=1")
+    fetch("sounds/" + name + ".mp3?v=2")
       .then(function (r) { if (!r.ok) throw new Error(r.status); return r.arrayBuffer(); })
       .then(function (ab) { return ctx.decodeAudioData(ab); })
       .then(function (buf) { kit[name] = buf; })
@@ -170,7 +174,13 @@
     src.start(t0);
   }
 
-  var last = { t: 0, dist: 0, dragging: 0 };
+  // peak stretch distance + speed seen since the current/last drag started —
+  // read by the letgo and snap one-shots to scale volume to how vicious the
+  // pull-and-release actually was, not just a fixed loudness.
+  var dragPeak = { dist: 0, vel: 0 };
+  function vicious(peak) { return Math.min(1, (peak.dist / 3.5) * 0.55 + (peak.vel / 8) * 0.45); }
+
+  var last = { t: 0, dist: 0, dragging: 0, vel: 0 };
   window.__elasticAudio = function (p) {
     if (!isFinite(p.drag_distance) || !isFinite(p.dragging)) return;      // rule 5
     if (!p.dragging && !last.dragging) return;                            // idle
@@ -179,31 +189,37 @@
     last.t = now;
     var dist = Math.min(Math.abs(p.drag_distance), 4);                    // face.js clamps too
     var vel = Math.min(Math.abs(dist - last.dist) / dt, 8);               // stretch speed, capped
+    if (p.dragging && !last.dragging) { dragPeak.dist = 0; dragPeak.vel = 0; }  // fresh grab
 
     var L = getLoop();
     if (L && ctx.state === "running") {
       var T = ctx.currentTime;
       if (p.dragging) {
         var tight = Math.min(dist / 3.5, 1);
-        // gain rides velocity, weighted by how stretched we already are (rules 3+4)
-        var target = Math.min(0.85, vel * 0.22) * (0.35 + tight * 0.65);
-        L.g.gain.setTargetAtTime(target, T, 0.035);
-        L.src.playbackRate.setTargetAtTime(P() * (0.9 + tight * 0.35), T, 0.06);
+        var jerk = Math.min(Math.abs(vel - last.vel), 8);                 // quick reversals = "rub" texture
+        // gain rides velocity (+ a jerk kick for rubbing motion), weighted by how stretched we already are (rules 3+4)
+        var target = Math.min(0.85, vel * 0.26 + jerk * 0.16) * (0.35 + tight * 0.65);
+        L.g.gain.setTargetAtTime(target, T, 0.02);                        // snappier attack picks up quick rubs
+        L.src.playbackRate.setTargetAtTime(P() * (0.9 + tight * 0.35 + jerk * 0.05), T, 0.045);
+        dragPeak.dist = Math.max(dragPeak.dist, dist);
+        dragPeak.vel = Math.max(dragPeak.vel, vel);
       } else {
         L.g.gain.setTargetAtTime(0, T, 0.04);                             // release → loop fades fast
         if (last.dragging) {
-          var relTight = Math.min(last.dist / 3.5, 1);
-          // let-go boing: louder + slightly deeper for bigger pulls
-          oneShot(kit.letgo, 0.25 + relTight * 0.55, P() * (1.06 - relTight * 0.18));
+          var v = vicious(dragPeak);
+          // let-go creak: louder + slightly deeper the more vicious the stretch-and-release was
+          oneShot(kit.letgo, 0.22 + v * 0.6, P() * (1.05 - v * 0.16));
         }
       }
     }
-    last.dist = dist; last.dragging = p.dragging ? 1 : 0;
+    last.dist = dist; last.dragging = p.dragging ? 1 : 0; last.vel = vel;
   };
 
   // ---- the snap: fired by face.js on real snap-backs ---------------------------
   window.__elasticSnap = function () {
-    oneShot(kit.snap, 0.85, P());
+    var v = vicious(dragPeak);
+    // sharp smack, volume scaled by how far/fast the pull-and-release was
+    oneShot(kit.snap, 0.4 + v * 0.5, P() * (0.96 + v * 0.12));
   };
 })();
 
