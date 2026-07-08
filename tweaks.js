@@ -406,6 +406,23 @@
   function die() {
     if (dead) return;
     dead = true;
+    // the face gives out: force-release any in-flight grab, then make the
+    // canvas ungrabbable so a 0-health morty can't be stretched mid-death.
+    // The engine binds mousedown/touchstart to the canvas (mouseup lives on
+    // document and ignores its event), so a synthetic release is safe.
+    document.dispatchEvent(new MouseEvent("mouseup"));
+    var cv = document.querySelector("canvas");
+    if (cv) {
+      try { cv.dispatchEvent(new TouchEvent("touchcancel", { cancelable: true })); } catch (e) {}
+      cv.style.pointerEvents = "none";
+      // shrink morty away into the whiteout so the death reads as closure —
+      // by the time the flash peaks he's gone, and the reload lands on empty
+      cv.style.transformOrigin = "50% 50%";
+      cv.style.transition = "transform .4s cubic-bezier(.5,0,1,1), opacity .4s ease-in";
+      void cv.offsetWidth;
+      cv.style.transform = "scale(0.02)";
+      cv.style.opacity = "0";
+    }
     flash.className = "on";
     setTimeout(newFace, 420); // whiteout, then reload with a fresh face + full health
   }
