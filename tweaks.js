@@ -350,7 +350,16 @@
   // It scales the playbackRate of all three ElevenLabs samples in the sound
   // module above — samples have no synth stability limits, so the range is wide.
   window.FACE_PITCH = MODE === "random" ? Math.pow(2, ((rng() - 0.5) * 10) / 12) : 1;
-  console.log("[tweaks] FACE_TWEAK =", JSON.stringify(result), "mode:", MODE, "pitch:", window.FACE_PITCH.toFixed(3));
+  // the quality roll (0 = Medium, 1 = High — face.js reads window.FACE_QUALITY
+  // in place of its baked-in default):
+  //   random/seeded face -> a straight coin flip, off the SAME seeded rng as
+  //     the palette/pitch, so a shared ?seed URL reproduces the render too
+  //   the plain link (classic Morty, no ?seed) -> High ("canon") 85% of the
+  //     time, Medium 15% — genuinely random (Math.random, not the seeded rng)
+  //     since this flourish must never need a ?seed to reproduce, or the link
+  //     stops being short
+  window.FACE_QUALITY = MODE === "random" ? (rng() < 0.5 ? 0 : 1) : (Math.random() < 0.15 ? 0 : 1);
+  console.log("[tweaks] FACE_TWEAK =", JSON.stringify(result), "mode:", MODE, "pitch:", window.FACE_PITCH.toFixed(3), "quality:", window.FACE_QUALITY === 0 ? "medium" : "high");
 
   // ---- "New Face" button ------------------------------------------------------
   // The palette is baked into the GLSL shader source when the engine boots, so a
