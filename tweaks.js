@@ -449,6 +449,14 @@
     // fovEnd is DEATH_FOV, a fixed constant deliberately wider than r.maxFOV (the
     // manual wheel-zoom cap) — death always shrinks Morty further than you can
     // ever get by scrolling out yourself.
+    // Flash + reload are fired from INSIDE the zoom loop's own last frame — not
+    // a parallel setTimeout — so there's no independent clock racing the zoom.
+    // The instant Morty finishes shrinking, this same frame whites out and
+    // kicks off the next seed. No hang, no gap.
+    function finish() {
+      flash.className = "on";
+      newFace();
+    }
     var r = window.__faceRenderer;
     if (r && typeof r.fov === "number") {
       var fov0 = r.fov;
@@ -461,11 +469,12 @@
           // set BOTH so the engine's own fov→targetFOV lerp can't fight it
           r.fov = r.targetFOV = fov0 + (fovEnd - fov0) * e;
           if (k < 1 && dead) requestAnimationFrame(zoom);
+          else finish();                           // fully shrunk THIS frame -> flash + reload now
         })();
+        return;
       }
     }
-    flash.className = "on";
-    setTimeout(newFace, 420); // whiteout, then reload with a fresh face + full health
+    finish(); // nothing to zoom out (already at/past DEATH_FOV) -> flash + reload immediately
   }
 
   function damage(frac) {
