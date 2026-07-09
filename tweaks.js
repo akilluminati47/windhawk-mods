@@ -326,6 +326,13 @@
     else if (PRESETS[faceParam]) MODE = "preset:" + faceParam;
   }
 
+  // the plain link's own hidden roll: nothing in the URL asked for a seed or a
+  // face, so 15% of the time it silently becomes a random seed face instead of
+  // classic Morty — drawn from the same rng, no ?seed= ever gets added, so the
+  // address bar (and anything you copy) stays exactly as short and clean
+  var plainLink = seed == null && !faceParam;
+  if (plainLink && rng() < 0.15) MODE = "random";
+
   // ---- resolve the final palette --------------------------------------------
   var result;
   if (MODE.indexOf("preset:") === 0) {
@@ -352,13 +359,12 @@
   window.FACE_PITCH = MODE === "random" ? Math.pow(2, ((rng() - 0.5) * 10) / 12) : 1;
   // the quality roll (0 = Medium, 1 = High — face.js reads window.FACE_QUALITY
   // in place of its baked-in default):
-  //   random/seeded face -> a straight coin flip, off the SAME seeded rng as
-  //     the palette/pitch, so a shared ?seed URL reproduces the render too
-  //   the plain link (classic Morty, no ?seed) -> High ("canon") 85% of the
-  //     time, Medium 15% — genuinely random (Math.random, not the seeded rng)
-  //     since this flourish must never need a ?seed to reproduce, or the link
-  //     stops being short
-  window.FACE_QUALITY = MODE === "random" ? (rng() < 0.5 ? 0 : 1) : (Math.random() < 0.15 ? 0 : 1);
+  //   random/seeded face (including the plainLink 15% roll above) -> a
+  //     straight coin flip, off the SAME seeded rng as the palette/pitch, so a
+  //     shared ?seed URL reproduces the render too
+  //   any non-random face (classic Morty "canon", or an explicit ?face=preset)
+  //     -> Medium, always — the light default the plain link mostly shows
+  window.FACE_QUALITY = MODE === "random" ? (rng() < 0.5 ? 0 : 1) : 0;
   console.log("[tweaks] FACE_TWEAK =", JSON.stringify(result), "mode:", MODE, "pitch:", window.FACE_PITCH.toFixed(3), "quality:", window.FACE_QUALITY === 0 ? "medium" : "high");
 
   // ---- "New Face" button ------------------------------------------------------
