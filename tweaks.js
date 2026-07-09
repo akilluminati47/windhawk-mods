@@ -364,7 +364,7 @@
   window.FACE_QUALITY = MODE === "random" ? (rng() < 0.5 ? 0 : 1) : 0;
   console.log("[tweaks] FACE_TWEAK =", JSON.stringify(result), "mode:", MODE, "pitch:", window.FACE_PITCH.toFixed(3), "quality:", window.FACE_QUALITY === 0 ? "medium" : "high");
 
-  // ---- "New Face" button ------------------------------------------------------
+  // ---- "New Face" hotkey (button removed — R is the only way to trigger it) ---
   // The palette is baked into the GLSL shader source when the engine boots, so a
   // live recolour isn't possible without a full re-init — instead reload with a
   // fresh ?seed (which also makes every face shareable by URL). The roll has its
@@ -379,13 +379,6 @@
     q.set("seed", String((Math.random() * 4294967296) >>> 0));
     location.search = q.toString();
   }
-  var btn = document.createElement("button");
-  btn.id = "randomize";
-  btn.type = "button";
-  btn.textContent = "🎲 New Face";
-  btn.title = "Random face (R)";
-  btn.addEventListener("click", newFace);
-  document.body.appendChild(btn);
   window.addEventListener("keydown", function (e) {
     if ((e.key === "r" || e.key === "R") && !e.ctrlKey && !e.metaKey && !e.altKey) newFace();
   });
@@ -414,6 +407,18 @@
 
   var flash = document.createElement("div");
   flash.id = "death-flash";
+  // Own the whiteout timing here directly, in JS, instead of trusting whatever
+  // transition duration face.css happens to have — that's what was causing the
+  // gap between "head stops" and "screen actually goes white". Fixed at 90ms,
+  // fires the reload exactly on transitionend (not a guessed delay), so it's
+  // always a fast, full white before it rolls straight into the reload/loading.
+  flash.style.position = "fixed";
+  flash.style.inset = "0";
+  flash.style.background = "#fff";
+  flash.style.opacity = "0";
+  flash.style.pointerEvents = "none";
+  flash.style.zIndex = "9999";
+  flash.style.transition = "opacity .09s linear";
   document.body.appendChild(flash);
 
   function renderHealth() {
@@ -454,8 +459,21 @@
     // The instant Morty finishes shrinking, this same frame whites out and
     // kicks off the next seed. No hang, no gap.
     function finish() {
-      flash.className = "on";
-      newFace();
+      // Force the fade from a clean 0 (in case of any prior partial state), then
+      // jump to full white — transition (.09s, set on the element) does the fast
+      // fade, and transitionend fires the reload the instant it's ACTUALLY fully
+      // white. No guessed delay, so it can't cut off early or hang late.
+      flash.classList.add("on");
+      var rolled = false;
+      function roll() {
+        if (rolled) return;
+        rolled = true;
+        flash.removeEventListener("transitionend", roll);
+        newFace();
+      }
+      flash.addEventListener("transitionend", roll);
+      flash.style.opacity = "1";
+      setTimeout(roll, 150); // safety net if transitionend never fires
     }
     var r = window.__faceRenderer;
     if (r && typeof r.fov === "number") {
@@ -465,7 +483,9 @@
         var t0 = performance.now(), DUR = 460;
         (function zoom() {
           var k = Math.min((performance.now() - t0) / DUR, 1);
-          var e = 1 - Math.pow(1 - k, 3);          // easeOutCubic — fast pull-back, gentle settle
+          var e = k * k * k;                       // easeInCubic — keeps accelerating right up
+                                                     // to the last frame, so it never visibly
+                                                     // decelerates/"stops" before the flash fires
           // set BOTH so the engine's own fov→targetFOV lerp can't fight it
           r.fov = r.targetFOV = fov0 + (fovEnd - fov0) * e;
           if (k < 1 && dead) requestAnimationFrame(zoom);
@@ -492,7 +512,7 @@
   // Track a drag as a "snap": measure the peak pointer travel from the grab point.
   var dragging = false, sx = 0, sy = 0, peak = 0;
   function diag() { return Math.sqrt(innerWidth * innerWidth + innerHeight * innerHeight); }
-  function isUI(t) { return t && t.closest && t.closest("#randomize,#quality-container,#healthbar,#credits"); }
+  function isUI(t) { return t && t.closest && t.closest("#quality-container,#healthbar,#credits"); }
   function onDown(x, y, target) {
     if (isUI(target)) return;
     // only count grabs that land on the face (near screen centre), not empty edges
