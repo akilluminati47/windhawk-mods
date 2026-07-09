@@ -139,7 +139,7 @@
   // ---- load the kit (starts immediately; page works silently until it lands) --
   var kit = { stretch: null, letgo: null, snap: null };
   Object.keys(kit).forEach(function (name) {
-    fetch("sounds/" + name + ".mp3?v=3")
+    fetch("sounds/" + name + ".mp3?v=4")
       .then(function (r) { if (!r.ok) throw new Error(r.status); return r.arrayBuffer(); })
       .then(function (ab) { return ctx.decodeAudioData(ab); })
       .then(function (buf) { kit[name] = buf; })
