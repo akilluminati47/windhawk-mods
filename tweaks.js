@@ -364,50 +364,6 @@
   window.FACE_QUALITY = MODE === "random" ? (rng() < 0.5 ? 0 : 1) : 0;
   console.log("[tweaks] FACE_TWEAK =", JSON.stringify(result), "mode:", MODE, "pitch:", window.FACE_PITCH.toFixed(3), "quality:", window.FACE_QUALITY === 0 ? "medium" : "high");
 
-  // ---- sky backdrop -----------------------------------------------------------
-  // The engine paints its whole frame — the sky vignette AND Morty — into ONE
-  // full-viewport <canvas>. The death shrink CSS-scales that canvas, which used
-  // to reveal the page's black body behind it as a cut-off rectangle. This lays
-  // a matching sky BEHIND the canvas so the reveal is seamless: the head appears
-  // to shrink into a continuous sky instead of a shrinking window of black.
-  //
-  // We reproduce the engine's own background.frag exactly (see face.js):
-  //   G     = hsvToRGB(hue(skin) + 0.5, 0.9, 0.4)          — the sky's base
-  //   pixel = clamp((G - factor) * 0.6, 0, 1)              — factor 0 at centre,
-  //                                                          rising toward edges
-  // so the CSS radial-gradient lands on the same colours the WebGL sky renders.
-  function skyBaseRGB() {
-    var skin = (window.FACE_TWEAK && window.FACE_TWEAK.skin) || [255, 201, 167];
-    var r = skin[0] / 255, g = skin[1] / 255, b = skin[2] / 255;
-    var mx = Math.max(r, g, b), mn = Math.min(r, g, b), d = mx - mn, h = 0;
-    if (d > 0) {
-      if (mx === r) h = ((g - b) / d) % 6;
-      else if (mx === g) h = (b - r) / d + 2;
-      else h = (r - g) / d + 4;
-      h /= 6; if (h < 0) h += 1;
-    }
-    return hsv((h + 0.5) % 1, 0.9, 0.4);   // 0..255, the shader's u_color (G)
-  }
-  function skyGradient() {
-    var G = skyBaseRGB().map(function (v) { return v / 255; });
-    function stop(factor) {
-      return "rgb(" + G.map(function (v) {
-        return Math.round(Math.max(0, v - factor) * 0.6 * 255);
-      }).join(",") + ")";
-    }
-    // factor rises with radius, matching the vignette's gentle-then-steep falloff
-    return "radial-gradient(circle at 50% 50%," +
-      stop(0) + " 0%," + stop(0.10) + " 42%," +
-      stop(0.22) + " 74%," + stop(0.40) + " 100%)";
-  }
-  var backdrop = document.createElement("div");
-  backdrop.id = "sky-backdrop";
-  // fixed + z-index:-1 sits behind the (static, opaque) canvas — invisible in
-  // play, revealed only as the canvas shrinks/fades away on death
-  backdrop.style.cssText = "position:fixed;inset:0;z-index:-1;pointer-events:none;";
-  backdrop.style.background = skyGradient();
-  document.body.appendChild(backdrop);
-
   // ---- "New Face" button ------------------------------------------------------
   // The palette is baked into the GLSL shader source when the engine boots, so a
   // live recolour isn't possible without a full re-init — instead reload with a
@@ -468,7 +424,8 @@
     if (dead) return;
     dead = true;
     // the face gives out: force-release any in-flight grab, then make the
-    // canvas ungrabbable so a 0-health morty can't be stretched mid-death.
+    // canvas ungrabbable so a 0-health morty can't be stretched — or wheel-
+    // zoomed — mid-death (pointer-events:none also blocks the wheel listener).
     // The engine binds mousedown/touchstart to the canvas (mouseup lives on
     // document and ignores its event), so a synthetic release is safe.
     document.dispatchEvent(new MouseEvent("mouseup"));
@@ -476,13 +433,30 @@
     if (cv) {
       try { cv.dispatchEvent(new TouchEvent("touchcancel", { cancelable: true })); } catch (e) {}
       cv.style.pointerEvents = "none";
-      // shrink morty away into the whiteout so the death reads as closure —
-      // by the time the flash peaks he's gone, and the reload lands on empty
-      cv.style.transformOrigin = "50% 50%";
-      cv.style.transition = "transform .4s cubic-bezier(.5,0,1,1), opacity .4s ease-in";
-      void cv.offsetWidth;
-      cv.style.transform = "scale(0.02)";
-      cv.style.opacity = "0";
+    }
+    // Death = a real camera ZOOM-OUT, driven on the engine's own FOV — NOT a
+    // CSS pixel-shrink of the canvas. A CSS scale only shrinks whatever crop is
+    // on screen, so dying while zoomed IN just shrank the close-up and revealed
+    // nothing behind it. Widening the FOV instead pulls the camera back through
+    // the actual 3D scene: the head recedes and the whole head + sky come into
+    // view, exactly like zooming out by hand, from wherever you were. The canvas
+    // stays full-screen the whole time, so its real background always fills the
+    // frame — no black to cover, no CSS sky needed. Already zoomed out? fovEnd
+    // isn't wider than now, so it just white-flashes (nothing to reveal).
+    var r = window.__faceRenderer;
+    if (r && typeof r.fov === "number") {
+      var fov0 = r.fov;
+      var fovEnd = (typeof r.maxFOV === "number" ? r.maxFOV : 0.92 * Math.PI);
+      if (fovEnd > fov0 + 1e-3) {
+        var t0 = performance.now(), DUR = 460;
+        (function zoom() {
+          var k = Math.min((performance.now() - t0) / DUR, 1);
+          var e = 1 - Math.pow(1 - k, 3);          // easeOutCubic — fast pull-back, gentle settle
+          // set BOTH so the engine's own fov→targetFOV lerp can't fight it
+          r.fov = r.targetFOV = fov0 + (fovEnd - fov0) * e;
+          if (k < 1 && dead) requestAnimationFrame(zoom);
+        })();
+      }
     }
     flash.className = "on";
     setTimeout(newFace, 420); // whiteout, then reload with a fresh face + full health
