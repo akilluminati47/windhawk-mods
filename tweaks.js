@@ -397,22 +397,80 @@
                           // manual wheel-zoom cap, which is now lower), so dying always pulls back
                           // further than scrolling ever can. Stays under Math.PI (the degenerate limit).
 
+  var HEART_COUNT = 9;
+  var HEART_VALUE = MAX_HP / HEART_COUNT;
+
   var hp = MAX_HP, dead = false;
 
   var hb = document.createElement("div");
   hb.id = "healthbar";
-  hb.innerHTML = '<div class="hb-label">HEALTH</div><div class="hb-track"><div class="hb-fill"></div></div>';
+  var heartsMarkup = "";
+  for (var hgi = 0; hgi < HEART_COUNT; hgi++) heartsMarkup += '<div class="heart-slot"></div>';
+  hb.innerHTML = heartsMarkup;
   document.body.appendChild(hb);
-  var fill = hb.querySelector(".hb-fill");
+  var heartEls = Array.prototype.slice.call(hb.querySelectorAll(".heart-slot"));
+
+  // ---- heart Lotties -----------------------------------------------------------
+  // Each of the 9 hearts is a tiny state machine over 3 shared animation sources
+  // (fetched once, same pattern as the sounds/ kit above):
+  //   "spawn"  -> hearts/heart.json,       plays ONCE   -> auto-advances to "alive"
+  //   "alive"  -> hearts/red-heart.json,   LOOPS forever (the steady/full state)
+  //   "broken" -> hearts/broken-heart.json, plays ONCE  -> freezes on its last frame
+  // Fresh page load / respawn always starts every heart at "spawn" (hp is always
+  // MAX_HP right after a reload, since death always reloads the page — see die()).
+  var HEART_JSON = { spawn: null, alive: null, broken: null };
+  var heartsAssetsReady = Promise.all([
+    fetch("hearts/heart.json").then(function (r) { return r.json(); }),
+    fetch("hearts/red-heart.json").then(function (r) { return r.json(); }),
+    fetch("hearts/broken-heart.json").then(function (r) { return r.json(); })
+  ]).then(function (data) {
+    HEART_JSON.spawn = data[0];
+    HEART_JSON.alive = data[1];
+    HEART_JSON.broken = data[2];
+  }).catch(function (e) { console.warn("[hearts] assets unavailable:", e && e.message); });
+
+  function Heart(el) {
+    this.el = el;
+    this.anim = null;
+    this.state = null;
+  }
+  Heart.prototype.set = function (state) {
+    if (this.state === state || !window.lottie || !HEART_JSON.spawn) return;
+    this.state = state;
+    if (this.anim) { this.anim.destroy(); this.anim = null; }
+    var self = this;
+    if (state === "spawn") {
+      this.anim = lottie.loadAnimation({ container: this.el, renderer: "svg", loop: false, autoplay: true, animationData: HEART_JSON.spawn });
+      this.anim.addEventListener("complete", function () { if (self.state === "spawn") self.set("alive"); });
+    } else if (state === "alive") {
+      this.anim = lottie.loadAnimation({ container: this.el, renderer: "svg", loop: true, autoplay: true, animationData: HEART_JSON.alive });
+    } else if (state === "broken") {
+      this.anim = lottie.loadAnimation({ container: this.el, renderer: "svg", loop: false, autoplay: true, animationData: HEART_JSON.broken });
+      this.anim.addEventListener("complete", function () { if (self.anim) self.anim.goToAndStop(self.anim.totalFrames - 1, true); });
+    }
+  };
+
+  var hearts = heartEls.map(function (el) { return new Heart(el); });
+  heartsAssetsReady.then(function () {
+    hearts.forEach(function (h) { h.set("spawn"); });
+    renderHealth(); // covers the rare case damage() already fired while assets were still loading
+  });
 
   var flash = document.createElement("div");
   flash.id = "death-flash";
   document.body.appendChild(flash);
 
   function renderHealth() {
-    var pct = Math.max(0, hp) / MAX_HP;
-    fill.style.width = (pct * 100) + "%";
-    fill.style.background = "hsl(" + Math.round(120 * pct) + ",70%,45%)"; // green -> red
+    // No half-broken hearts: hp is approximated onto 9 slots, and the first hit
+    // that dips into a heart's range breaks that heart immediately, however
+    // small the hit — it's either full/alive or gone/broken, nothing between.
+    var alive = Math.max(0, Math.min(HEART_COUNT, Math.floor(Math.max(0, hp) / HEART_VALUE + 1e-6)));
+    for (var i = 0; i < HEART_COUNT; i++) {
+      var wantBroken = i >= alive;
+      var h = hearts[i];
+      if (wantBroken && h.state !== "broken") h.set("broken");
+      else if (!wantBroken && h.state === "broken") h.set("spawn"); // safety net if hp is ever restored
+    }
   }
   renderHealth();
 
