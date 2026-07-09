@@ -407,18 +407,6 @@
 
   var flash = document.createElement("div");
   flash.id = "death-flash";
-  // Own the whiteout timing here directly, in JS, instead of trusting whatever
-  // transition duration face.css happens to have — that's what was causing the
-  // gap between "head stops" and "screen actually goes white". Fixed at 90ms,
-  // fires the reload exactly on transitionend (not a guessed delay), so it's
-  // always a fast, full white before it rolls straight into the reload/loading.
-  flash.style.position = "fixed";
-  flash.style.inset = "0";
-  flash.style.background = "#fff";
-  flash.style.opacity = "0";
-  flash.style.pointerEvents = "none";
-  flash.style.zIndex = "9999";
-  flash.style.transition = "opacity .09s linear";
   document.body.appendChild(flash);
 
   function renderHealth() {
@@ -459,21 +447,21 @@
     // The instant Morty finishes shrinking, this same frame whites out and
     // kicks off the next seed. No hang, no gap.
     function finish() {
-      // Force the fade from a clean 0 (in case of any prior partial state), then
-      // jump to full white — transition (.09s, set on the element) does the fast
-      // fade, and transitionend fires the reload the instant it's ACTUALLY fully
-      // white. No guessed delay, so it can't cut off early or hang late.
+      // face.css's #death-flash.on animation is now a fast .09s fade to a SOLID
+      // held white (no more fade-back-out pulse). Listen for animationend (this
+      // is a CSS animation, not a transition) so the reload fires the instant
+      // it's actually fully white — not a guessed delay that could cut in early
+      // (while still translucent) or late (a visible hang on solid white).
       flash.classList.add("on");
       var rolled = false;
       function roll() {
         if (rolled) return;
         rolled = true;
-        flash.removeEventListener("transitionend", roll);
+        flash.removeEventListener("animationend", roll);
         newFace();
       }
-      flash.addEventListener("transitionend", roll);
-      flash.style.opacity = "1";
-      setTimeout(roll, 150); // safety net if transitionend never fires
+      flash.addEventListener("animationend", roll);
+      setTimeout(roll, 150); // safety net if animationend never fires
     }
     var r = window.__faceRenderer;
     if (r && typeof r.fov === "number") {
