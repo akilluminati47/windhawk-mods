@@ -400,6 +400,9 @@
   var DMG_POWER = 1.35;   // >1 -> violent yanks hurt disproportionately more
   var GRAB_W    = 0.36;   // grab must land within this half-width  of centre (frac of viewport)
   var GRAB_H    = 0.44;   // ...and this half-height — i.e. actually on the face, not the far edges
+  var DEATH_FOV = 0.985 * Math.PI; // death zoom-out target — fixed, NOT tied to r.maxFOV (the
+                          // manual wheel-zoom cap, which is now lower), so dying always pulls back
+                          // further than scrolling ever can. Stays under Math.PI (the degenerate limit).
 
   var hp = MAX_HP, dead = false;
 
@@ -443,10 +446,13 @@
     // stays full-screen the whole time, so its real background always fills the
     // frame — no black to cover, no CSS sky needed. Already zoomed out? fovEnd
     // isn't wider than now, so it just white-flashes (nothing to reveal).
+    // fovEnd is DEATH_FOV, a fixed constant deliberately wider than r.maxFOV (the
+    // manual wheel-zoom cap) — death always shrinks Morty further than you can
+    // ever get by scrolling out yourself.
     var r = window.__faceRenderer;
     if (r && typeof r.fov === "number") {
       var fov0 = r.fov;
-      var fovEnd = (typeof r.maxFOV === "number" ? r.maxFOV : 0.92 * Math.PI);
+      var fovEnd = DEATH_FOV;
       if (fovEnd > fov0 + 1e-3) {
         var t0 = performance.now(), DUR = 460;
         (function zoom() {
