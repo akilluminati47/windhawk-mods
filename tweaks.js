@@ -325,13 +325,10 @@
     if (faceParam === "random") MODE = "random";
     else if (PRESETS[faceParam]) MODE = "preset:" + faceParam;
   }
-
-  // the plain link's own hidden roll: nothing in the URL asked for a seed or a
-  // face, so 15% of the time it silently becomes a random seed face instead of
-  // classic Morty — drawn from the same rng, no ?seed= ever gets added, so the
-  // address bar (and anything you copy) stays exactly as short and clean
-  var plainLink = seed == null && !faceParam;
-  if (plainLink && rng() < 0.15) MODE = "random";
+  // NOTE: a direct visit to the plain link is always deterministic classic
+  // Morty — the 15% chance of landing on it lives on the RANDOMIZER's side
+  // (newFace, below): rolling sometimes lands you back on plain Morty instead
+  // of a new seed. Visiting the bare URL yourself never rolls anything.
 
   // ---- resolve the final palette --------------------------------------------
   var result;
@@ -370,8 +367,13 @@
   // ---- "New Face" button ------------------------------------------------------
   // The palette is baked into the GLSL shader source when the engine boots, so a
   // live recolour isn't possible without a full re-init — instead reload with a
-  // fresh ?seed (which also makes every face shareable by URL).
+  // fresh ?seed (which also makes every face shareable by URL). The roll has its
+  // own 15% chance of landing back on classic Morty instead — the plain bare
+  // link, no ?seed= attached, so that outcome stays exactly as short/clean as a
+  // direct visit (a direct visit itself never rolls this — see the MODE setup
+  // above).
   function newFace() {
+    if (Math.random() < 0.15) { location.href = location.pathname; return; }
     var q = new URLSearchParams(location.search);
     q.delete("face"); q.delete("skin"); q.delete("hair"); q.delete("mouth");
     q.set("seed", String((Math.random() * 4294967296) >>> 0));
