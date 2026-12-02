@@ -1,8 +1,8 @@
 // ==WindhawkMod==
 // @id              parallax-wallpaper
 // @name            Parallax Wallpaper
-// @description     Smooth mouse-reactive wallpaper with optional perspective, four motion presets, independent multi-monitor support, and HDR-aware rendering
-// @version         0.9.2
+// @description     Smooth mouse-reactive wallpaper with optional perspective, four motion presets, multi-monitor support that lines up a spanned wallpaper, mouse effects, and HDR-aware rendering
+// @version         1.0
 // @author          HaVeN80
 // @github          https://github.com/haven80
 // @license         MIT
@@ -17,7 +17,9 @@
 
 Adds subtle depth to your desktop by moving the wallpaper in response to the
 mouse. Desktop icons stay in place. Each monitor uses its own Windows wallpaper
-or an optional local image.
+or an optional local image. Monitors can also move as one canvas, so a
+wallpaper set to Span lines up across them, and an optional mouse effect
+(water ripples, smoke or fire) follows the pointer.
 
 The mod runs in its own background process rather than inside Explorer, so a
 graphics driver problem cannot take the shell down with it.
@@ -84,12 +86,29 @@ pipeline is unavailable, the monitor falls back to the standard movement
 without perspective. Disabling Subpixel motion also disables perspective. This
 is a flat-image illusion, not a depth map or separate moving image layers.
 
+## Mouse effects
+
+**Mouse effect** draws water ripples, smoke or fire on the wallpaper under the
+pointer, across every monitor as one surface. **Effect strength** ranges from
+10 to 100%. Effects settle and stop drawing when the mouse rests. Off by
+default.
+
 ## Multiple monitors
 
-With **Independent monitors** enabled, only the monitor under the pointer receives
-new targets. Other monitors finish their existing movement and then stop. When
-disabled, all monitors follow the pointer's relative position on the active
-monitor. Images remain separate; this is not a continuous panoramic wallpaper.
+**Monitor layout** decides how the monitors move:
+
+- **Auto**: one canvas when the Windows wallpaper is set to Span, separate
+  otherwise.
+- **One canvas**: the monitors form one surface by where Windows places them.
+  A spanned wallpaper is cut the way Windows draws it, so it lines up at the
+  edges, and the mouse anywhere on the desktop moves every monitor by the same
+  amount. One canvas uses the global motion settings on every monitor and turns
+  perspective off. Per-monitor rules can still turn a monitor off or give it
+  its own image.
+- **Separate**: each monitor on its own, as before. With **Independent
+  monitors** enabled, only the monitor under the pointer receives new targets.
+  Other monitors finish their existing movement and then stop. When disabled,
+  all monitors follow the pointer's relative position on the active monitor.
 
 Display connections, disconnections, resolution changes, HDR changes,
 wallpaper changes and Explorer restarts are detected automatically. Rebuilding the layout resets the
@@ -164,17 +183,32 @@ updates; unrecognized layouts are left untouched.
 
 - Intended for Windows 10 and Windows 11.
 - Images use aspect-preserving **Fill** cropping with extra space for movement.
-  Fit, Center, Tile, and continuous Span are not implemented.
+  Fit, Center and Tile are not implemented. Span is supported through One
+  canvas.
 - Transitions between images are not included.
 - Perspective and HDR color management are designed for a Direct3D 11-capable
   GPU; on the software renderer they work but cost noticeably more CPU.
 - Solid-color desktops without an image remain unchanged.
 - Do not combine this mod with another animated-wallpaper application.
+
+Monitor layout (Span) and mouse effects contributed by
+[akilluminati47](https://github.com/akilluminati47).
 */
 // ==/WindhawkModReadme==
 
 // ==WindhawkModSettings==
 /*
+- effect: off
+  $name: Mouse effect
+  $description: Drawn on the wallpaper under the pointer, across every monitor
+  $options:
+  - off: Off
+  - ripple: Water ripples
+  - smoke: Smoke
+  - fire: Fire
+- effectStrength: 50
+  $name: Effect strength (%)
+  $description: 10 to 100
 - motionPreset: elegance
   $name: Motion preset
   $options:
@@ -214,9 +248,15 @@ updates; unrecognized layouts are left untouched.
 - perspectiveAutoZoom: true
   $name: Automatically compensate perspective edges
   $description: Applies the minimum constant zoom needed to keep the screen covered at maximum tilt. Disabling this can reveal black edges.
+- monitorLayout: auto
+  $name: Monitor layout
+  $options:
+  - auto: Auto - one canvas when the Windows wallpaper is set to Span
+  - canvas: One canvas - all monitors move together
+  - separate: Separate - each monitor on its own
 - independent: true
   $name: Independent monitors
-  $description: Each monitor follows its own pointer and finishes its motion gently. Disable to synchronize monitors.
+  $description: Separate layout only. Each monitor follows its own pointer. Disable to give every monitor the same motion.
 - smoothFps: 0
   $name: Frame rate limit
   $description: 0 follows the highest detected refresh rate, up to 240. Otherwise choose 30 to 240; 60 reduces resource usage.
@@ -343,7 +383,9 @@ struct SdrWhiteLevelInfo {
     ULONG sdrWhiteLevel;  // 1000 corresponds to 80 nits.
 };
 
-constexpr wchar_t kClass[] = L"WindhawkParallaxWallpaper_Pane";
+constexpr wchar_t kClass[] = L"WindhawkParallaxWallpaperMM_Pane";
+// DESKTOP_WALLPAPER_POSITION's DWPOS_SPAN; declared locally for older headers.
+constexpr int kWallpaperSpan = 5;
 constexpr int kMaxConsecutiveFailures = 5;
 constexpr double kNever = std::numeric_limits<double>::infinity();
 
@@ -406,6 +448,26 @@ bool g_smoothRendering = true;
 bool g_hdrColorManagement = true;
 int g_fps = 60, g_requestedFps = 0;
 
+// Monitor layout. One canvas: every monitor shares a single motion state and
+// the cursor is measured against the bounding box of all monitors, so the
+// wallpaper moves as one surface. Span: Windows' wallpaper position is Span,
+// so each monitor shows its slice of one image fitted to that bounding box.
+enum class Layout { Auto, Canvas, Separate };
+Layout g_layoutMode = Layout::Auto;
+bool g_canvas = false, g_span = false;
+RECT g_canvasRect{};  // Bounding box of all monitors, physical pixels.
+
+// Spring state of one moving surface: a pane, or the shared canvas.
+struct Motion {
+    double x = 0, y = 0, vx = 0, vy = 0, acceptedX = 0, acceptedY = 0;
+    double submittedX = 0, submittedY = 0;
+    double tiltX = 0, tiltY = 0, tiltVx = 0, tiltVy = 0;
+    double submittedTiltX = 0, submittedTiltY = 0;
+    int cropX = 0, cropY = 0;  // Whole-pixel offsets when subpixel is off.
+};
+Options g_canvasOptions;
+Motion g_canvasMotion;
+
 struct Display {
     RECT rect{};
     std::wstring name, id;
@@ -422,6 +484,9 @@ struct LoadRequest {
     std::wstring path;
     FILETIME stamp{};
     int width = 0, height = 0;
+    // Span: the image is fitted to a canvas of this size and the request's
+    // width x height is cut from it at canvasX, canvasY. Zero = no span.
+    int canvasWidth = 0, canvasHeight = 0, canvasX = 0, canvasY = 0;
 };
 struct LoadResult {
     uint64_t serial = 0;
@@ -517,17 +582,28 @@ LoadResult DecodeImage(const LoadRequest& request) {
             graphics.SetInterpolationMode(
                 Gdiplus::InterpolationModeHighQualityBicubic);
             graphics.SetPixelOffsetMode(Gdiplus::PixelOffsetModeHighQuality);
+            // Fill the canvas (Span) or the pane itself and draw the part
+            // that falls on this pane. Windows' Span (measured against a
+            // capture of the desktop) centers the image horizontally but
+            // crops a third of the extra height from the top, two thirds
+            // from the bottom; the pane-only fill stays centered.
+            const bool span = request.canvasWidth > 0 && request.canvasHeight > 0;
+            const int fitWidth = span ? request.canvasWidth : request.width;
+            const int fitHeight = span ? request.canvasHeight : request.height;
+            const float left = span ? float(request.canvasX) : 0.0f;
+            const float top = span ? float(request.canvasY) : 0.0f;
+            const float verticalShare = span ? 1.0f / 3 : 0.5f;
             double scale =
-                std::max(double(request.width) / source.GetWidth(),
-                         double(request.height) / source.GetHeight());
+                std::max(double(fitWidth) / source.GetWidth(),
+                         double(fitHeight) / source.GetHeight());
             float w = static_cast<float>(source.GetWidth() * scale),
                   h = static_cast<float>(source.GetHeight() * scale);
             Gdiplus::ImageAttributes attributes;
             attributes.SetWrapMode(Gdiplus::WrapModeTileFlipXY);
             ok = graphics.DrawImage(
                      &source,
-                     Gdiplus::RectF((request.width - w) / 2,
-                                    (request.height - h) / 2, w, h),
+                     Gdiplus::RectF((fitWidth - w) / 2 - left,
+                                    (fitHeight - h) * verticalShare - top, w, h),
                      0, 0, static_cast<float>(source.GetWidth()),
                      static_cast<float>(source.GetHeight()), Gdiplus::UnitPixel,
                      &attributes) == Gdiplus::Ok;
@@ -607,7 +683,633 @@ void StopLoader() {
 
 // ---------------------------------------------------------------------------
 
-struct Pane {
+// ==== mousefx begin ====
+// Mouse effects for wallpapers: water ripples, smoke and fire that follow the
+// pointer across every monitor as one surface.
+//
+// The simulation runs on the CPU on a coarse grid over the whole desktop
+// (fixed 60 steps a second, nothing at all once it has settled); each monitor
+// samples its part into two small bitmaps that Direct2D scales up on the GPU:
+//   water: a displacement map (refraction) and highlights,
+//   smoke: colored density, drawn over the wallpaper,
+//   fire:  heat mapped to flame colors, drawn over the wallpaper.
+namespace fx {
+
+template <class T>
+class Ptr {
+   public:
+    Ptr() = default;
+    ~Ptr() { Reset(); }
+    Ptr(const Ptr&) = delete;
+    Ptr& operator=(const Ptr&) = delete;
+    T* get() const { return p_; }
+    T* operator->() const { return p_; }
+    T** put() {
+        Reset();
+        return &p_;
+    }
+    explicit operator bool() const { return p_ != nullptr; }
+    void Reset() {
+        if (p_)
+            p_->Release();
+        p_ = nullptr;
+    }
+
+   private:
+    T* p_ = nullptr;
+};
+
+enum class Kind { None, Ripple, Smoke, Fire };
+
+inline Kind KindFromName(const std::wstring& name) {
+    if (name == L"ripple" || name == L"water")
+        return Kind::Ripple;
+    if (name == L"smoke")
+        return Kind::Smoke;
+    if (name == L"fire")
+        return Kind::Fire;
+    return Kind::None;
+}
+
+inline const wchar_t* KindName(Kind kind) {
+    switch (kind) {
+        case Kind::Ripple:
+            return L"water ripples";
+        case Kind::Smoke:
+            return L"smoke";
+        case Kind::Fire:
+            return L"fire";
+        default:
+            return L"none";
+    }
+}
+
+// A monitor's piece of the effect at grid resolution: premultiplied BGRA.
+// Cell (0,0) of the patch has its top-left corner at (x, y) in desktop px.
+struct Patch {
+    int w = 0, h = 0;
+    double x = 0, y = 0, cell = 1;
+    std::vector<uint32_t> shift;  // Water: R, G = displacement (128 = none).
+    std::vector<uint32_t> light;  // Highlights, smoke or flames.
+};
+
+inline uint32_t Pack(double r, double g, double b, double a) {
+    auto c = [](double v) { return uint32_t(std::clamp(v, 0.0, 1.0) * 255.0 + 0.5); };
+    return (c(a) << 24) | (c(r) << 16) | (c(g) << 8) | c(b);
+}
+
+class Sim {
+   public:
+    // canvas: the desktop box the effect covers (desktop px).
+    // strength: 0..1, how strong it looks and how much the pointer stirs it.
+    void Configure(Kind kind, const RECT& canvas, double strength) {
+        strength = std::clamp(strength, 0.05, 1.0);
+        if (kind == kind_ && EqualRect(&canvas, &canvas_) && strength == strength_)
+            return;
+        kind_ = kind;
+        canvas_ = canvas;
+        strength_ = strength;
+        double cw = std::max<LONG>(1, canvas.right - canvas.left);
+        double ch = std::max<LONG>(1, canvas.bottom - canvas.top);
+        // Water needs a fine grid for crisp rings; smoke and fire look soft
+        // and need far fewer cells (the GPU smooths them when scaling up).
+        cell_ = kind == Kind::Ripple ? std::max(6.0, std::sqrt(cw * ch / 62000.0))
+                                     : std::max(8.0, std::sqrt(cw * ch / 46000.0));
+        w_ = int(std::ceil(cw / cell_)) + 2;
+        h_ = int(std::ceil(ch / cell_)) + 2;
+        size_t n = size_t(w_) * h_;
+        auto zero = [this, n](std::vector<float>& v) { v.assign(kind_ != Kind::None ? n : 0, 0.0f); };
+        for (auto* v : {&a_, &b_, &u_, &v_, &u2_, &v2_, &p_, &div_, &curl_, &r_, &g_, &bl_,
+                        &r2_, &g2_, &b2_})
+            zero(*v);
+        active_ = false;
+        havePointer_ = false;
+        acc_ = 0;
+        time_ = 0;
+    }
+
+    Kind kind() const { return kind_; }
+    double cell() const { return cell_; }
+    bool Active() const { return active_; }
+    const RECT& canvas() const { return canvas_; }
+
+    // Feeds the pointer (desktop px; valid false when it can't be read) and
+    // moves the effect on by dt seconds. True while anything shows.
+    bool Step(double px, double py, bool valid, double dt) {
+        if (kind_ == Kind::None)
+            return false;
+        dt = std::clamp(dt, 0.0, 0.25);
+        double gx = (px - canvas_.left) / cell_ + 1, gy = (py - canvas_.top) / cell_ + 1;
+        if (valid && havePointer_) {
+            double dx = gx - lastX_, dy = gy - lastY_;
+            double moved = std::hypot(dx, dy);
+            // Jumps (another monitor's pointer, a teleport) don't stir.
+            if (moved > 0.01 && moved * cell_ < 600)
+                Stir(lastX_, lastY_, gx, gy, std::max(dt, 1.0 / 240));
+        }
+        if (valid) {
+            lastX_ = gx;
+            lastY_ = gy;
+        }
+        havePointer_ = valid;
+        // Settled and not stirred: nothing to do at all.
+        if (!active_) {
+            acc_ = 0;
+            return false;
+        }
+        acc_ += dt;
+        int steps = 0;
+        while (acc_ >= kStep && steps < 4) {
+            StepOnce(kStep);
+            acc_ -= kStep;
+            ++steps;
+        }
+        if (steps == 4)
+            acc_ = 0;
+        return active_;
+    }
+
+    // The part of the effect under `rect` (desktop px).
+    void Sample(const RECT& rect, Patch& out) const {
+        out.cell = cell_;
+        if (kind_ == Kind::None) {
+            out.w = out.h = 0;
+            return;
+        }
+        // One cell more all round, for the smooth scaling.
+        int x0 = std::max(0, int(std::floor((rect.left - canvas_.left) / cell_)) - 1);
+        int y0 = std::max(0, int(std::floor((rect.top - canvas_.top) / cell_)) - 1);
+        int x1 = std::min(w_ - 2, int(std::ceil((rect.right - canvas_.left) / cell_)) + 1);
+        int y1 = std::min(h_ - 2, int(std::ceil((rect.bottom - canvas_.top) / cell_)) + 1);
+        out.w = std::max(1, x1 - x0 + 1);
+        out.h = std::max(1, y1 - y0 + 1);
+        // Field index x sits at desktop canvas.left + (x - 1) * cell; patch
+        // pixel i is index x0 + 1 + i, its center half a cell into it.
+        out.x = canvas_.left + x0 * cell_ - cell_ / 2;
+        out.y = canvas_.top + y0 * cell_ - cell_ / 2;
+        size_t n = size_t(out.w) * out.h;
+        out.light.assign(n, 0);
+        if (kind_ == Kind::Ripple)
+            out.shift.assign(n, 0xFF808000u);
+        else
+            out.shift.clear();
+        double s = strength_;
+        for (int j = 0; j < out.h; ++j) {
+            int y = std::clamp(y0 + 1 + j, 1, h_ - 2);
+            for (int i = 0; i < out.w; ++i) {
+                int x = std::clamp(x0 + 1 + i, 1, w_ - 2);
+                size_t k = size_t(y) * w_ + x, o = size_t(j) * out.w + i;
+                if (kind_ == Kind::Ripple) {
+                    // Slope of the water: refraction one way, light the other.
+                    double dx = a_[k + 1] - a_[k - 1], dy = a_[k + w_] - a_[k - w_];
+                    double sx = std::clamp(dx * 6.0, -0.5, 0.5), sy = std::clamp(dy * 6.0, -0.5, 0.5);
+                    out.shift[o] = Pack(0.5 + sx, 0.5 + sy, 0, 1);
+                    // A soft light from the upper left on the ripples' faces.
+                    double nx = -sx * 1.6, ny = -sy * 1.6, nz = 1;
+                    double len = std::sqrt(nx * nx + ny * ny + nz * nz);
+                    double lit = (nx * -0.45 + ny * -0.55 + nz * 0.70) / len;
+                    double spec = std::pow(std::max(0.0, lit - 0.70) / 0.30, 1.6) * (0.5 + 0.9 * s);
+                    double shade = std::max(0.0, 0.70 - lit) * (0.4 + 0.9 * s);
+                    // Highlights add light; the far sides darken a touch.
+                    double a = std::clamp(spec + shade, 0.0, 0.8);
+                    double c = a > 0 ? spec / a : 0;
+                    out.light[o] = Pack(c * a, c * a, c * a, a);
+                } else if (kind_ == Kind::Smoke) {
+                    double r = r_[k], g = g_[k], b = bl_[k];
+                    double d = std::max({r, g, b});
+                    double a = std::min(0.82, 1 - std::exp(-d * (1.6 + 1.6 * s)));
+                    double m = std::max({r, g, b, 1e-6});
+                    out.light[o] = Pack(r / m * a, g / m * a, b / m * a, a);
+                } else {
+                    double t = r_[k] * (0.6 + 0.6 * s);
+                    double cr, cg, cb, a;
+                    FlameColor(t, cr, cg, cb, a);
+                    out.light[o] = Pack(cr * a, cg * a, cb * a, a);
+                }
+            }
+        }
+    }
+
+   private:
+    static constexpr double kStep = 1.0 / 60;
+
+    size_t At(int x, int y) const { return size_t(y) * w_ + x; }
+
+    float Bilinear(const std::vector<float>& f, double x, double y) const {
+        x = std::clamp(x, 0.5, w_ - 1.5);
+        y = std::clamp(y, 0.5, h_ - 1.5);
+        int x0 = int(x), y0 = int(y);
+        double fx = x - x0, fy = y - y0;
+        size_t k = At(x0, y0);
+        return float((f[k] * (1 - fx) + f[k + 1] * fx) * (1 - fy) +
+                     (f[k + w_] * (1 - fx) + f[k + w_ + 1] * fx) * fy);
+    }
+
+    static void FlameColor(double t, double& r, double& g, double& b, double& a) {
+        // Red edges -> orange -> yellow core (a hint of white only at the
+        // hottest). Drawn over the picture, so it stays fire-colored on any
+        // wallpaper (added light turned purple on blue ones).
+        t = std::max(0.0, t);
+        r = std::clamp(0.62 + t * 1.2, 0.0, 1.0);
+        g = std::clamp(0.10 + (t - 0.12) * 1.25, 0.0, 0.95);
+        b = std::clamp((t - 0.85) * 1.2, 0.0, 0.55);
+        a = std::clamp(t * 1.45, 0.0, 1.0);  // A wide ramp: soft edges on the coarse grid.
+        a = a * a * (3 - 2 * a) * 0.92;
+    }
+
+    static void Hue(double h, double& r, double& g, double& b) {
+        h = (h - std::floor(h)) * 6;
+        double x = 1 - std::abs(std::fmod(h, 2.0) - 1);
+        int i = int(h);
+        r = i == 0 || i == 5 ? 1 : i == 1 || i == 4 ? x : 0;
+        g = i == 1 || i == 2 ? 1 : i == 0 || i == 3 ? x : 0;
+        b = i == 3 || i == 4 ? 1 : i == 2 || i == 5 ? x : 0;
+    }
+
+    // The pointer moved from (x0, y0) to (x1, y1) (grid cells) in dt.
+    void Stir(double x0, double y0, double x1, double y1, double dt) {
+        double dx = x1 - x0, dy = y1 - y0, dist = std::hypot(dx, dy);
+        double speedPx = dist * cell_ / dt;  // Desktop px a second.
+        double s = strength_;
+        if (kind_ == Kind::Ripple) {
+            // Drops along the path, a little stronger the faster it moves.
+            double radius = std::max(1.6, 15.0 / cell_ * (0.8 + 0.4 * s));
+            double strength = (0.4 + 0.6 * std::min(1.0, speedPx / 1500)) * 0.05 * (0.4 + 1.2 * s);
+            int n = std::max(1, int(dist / (radius * 1.2)));
+            for (int i = 1; i <= n; ++i) {
+                double t = double(i) / n;
+                Drop(x0 + dx * t, y0 + dy * t, radius, strength / std::sqrt(double(n)));
+            }
+            active_ = true;
+            return;
+        }
+        // Smoke and fire push the air along with the pointer and leave dye
+        // (smoke) or heat (fire) behind.
+        double radius = (kind_ == Kind::Smoke ? 30.0 : 26.0) / cell_ * (0.75 + 0.5 * s);
+        double vx = dx / dt, vy = dy / dt;  // Cells a second.
+        double push = kind_ == Kind::Smoke ? 1.1 : 0.45;
+        double amount = std::min(1.0, speedPx / 900.0);
+        double cr = 0, cg = 0, cb = 0;
+        if (kind_ == Kind::Smoke) {
+            Hue(time_ * 0.22 + hueOffset_, cr, cg, cb);
+            double k = (0.05 + 0.10 * amount) * (0.6 + 0.8 * s);
+            cr *= k;
+            cg *= k;
+            cb *= k;
+        }
+        // Sideways kicks that change along the path start eddies.
+        double len = std::max(1e-6, dist), sideX = -dy / len, sideY = dx / len;
+        int n = std::max(1, int(dist / std::max(1.0, radius * 0.5)));
+        for (int i = 1; i <= n; ++i) {
+            double t = double(i) / n;
+            double cx = x0 + dx * t, cy = y0 + dy * t;
+            double wobble = std::sin(time_ * 7.3 + (lastStir_ += 0.9)) * 0.55;
+            double kx = vx * push + sideX * wobble * std::hypot(vx, vy) * push;
+            double ky = vy * push + sideY * wobble * std::hypot(vx, vy) * push;
+            Splat(cx, cy, radius, kx, ky, cr / n * 2, cg / n * 2, cb / n * 2,
+                  kind_ == Kind::Fire ? (0.24 + 0.55 * amount) * (0.6 + 0.8 * s) / n * 2 : 0);
+        }
+        active_ = true;
+    }
+
+    void Drop(double cx, double cy, double radius, double strength) {
+        int r = int(std::ceil(radius));
+        for (int y = int(cy) - r; y <= int(cy) + r; ++y)
+            for (int x = int(cx) - r; x <= int(cx) + r; ++x) {
+                if (x < 1 || y < 1 || x >= w_ - 1 || y >= h_ - 1)
+                    continue;
+                double d = std::hypot(x - cx, y - cy) / radius;
+                if (d < 1)
+                    a_[At(x, y)] -= float(strength * 0.5 * (1 + std::cos(d * 3.14159265)));
+            }
+    }
+
+    void Splat(double cx, double cy, double radius, double vx, double vy, double cr,
+               double cg, double cb, double heat) {
+        int r = int(std::ceil(radius * 2.2));
+        double inv = 1.0 / (radius * radius);
+        for (int y = int(cy) - r; y <= int(cy) + r; ++y)
+            for (int x = int(cx) - r; x <= int(cx) + r; ++x) {
+                if (x < 1 || y < 1 || x >= w_ - 1 || y >= h_ - 1)
+                    continue;
+                double d2 = ((x - cx) * (x - cx) + (y - cy) * (y - cy)) * inv;
+                if (d2 > 4.8)
+                    continue;
+                float f = float(std::exp(-d2));
+                size_t k = At(x, y);
+                u_[k] += float(vx) * f * 0.6f + (u_[k] * -0.4f) * f;
+                v_[k] += float(vy) * f * 0.6f + (v_[k] * -0.4f) * f;
+                if (kind_ == Kind::Smoke) {
+                    r_[k] += float(cr) * f;
+                    g_[k] += float(cg) * f;
+                    bl_[k] += float(cb) * f;
+                } else {
+                    r_[k] = std::min(2.0f, r_[k] + float(heat) * f);
+                }
+            }
+    }
+
+    void StepOnce(double dt) {
+        time_ += dt;
+        if (kind_ == Kind::Ripple) {
+            // Two wave steps a frame: rings travel about 1000 px a second,
+            // faster than a hand sweeps, so each drop shows as its own ring.
+            StepWater();
+            StepWater();
+        } else
+            StepAir(dt);
+    }
+
+    // Water: the classic height-field wave (each cell pulled toward the
+    // average of its neighbours), with a little loss so rings fade out.
+    void StepWater() {
+        const float damping = 0.986f;
+        float peak = 0;
+        for (int y = 1; y < h_ - 1; ++y) {
+            size_t k = At(1, y);
+            for (int x = 1; x < w_ - 1; ++x, ++k) {
+                float next = (a_[k - 1] + a_[k + 1] + a_[k - w_] + a_[k + w_]) * 0.5f - b_[k];
+                next = std::clamp(next * damping, -0.25f, 0.25f);
+                b_[k] = next;
+                peak = std::max(peak, std::abs(next));
+            }
+        }
+        std::swap(a_, b_);
+        if (peak < 0.0015f) {
+            if (active_) {
+                std::fill(a_.begin(), a_.end(), 0.0f);
+                std::fill(b_.begin(), b_.end(), 0.0f);
+            }
+            active_ = false;
+        } else {
+            active_ = true;
+        }
+    }
+
+    // Smoke and fire: a small incompressible fluid (stable fluids, with
+    // vorticity confinement for curls; fire also rises as it burns).
+    void StepAir(double dt) {
+        const bool fire = kind_ == Kind::Fire;
+        // Curls.
+        for (int y = 1; y < h_ - 1; ++y)
+            for (int x = 1; x < w_ - 1; ++x) {
+                size_t k = At(x, y);
+                curl_[k] = 0.5f * ((v_[k + 1] - v_[k - 1]) - (u_[k + w_] - u_[k - w_]));
+            }
+        const float confine = fire ? 30.0f : 34.0f;
+        for (int y = 2; y < h_ - 2; ++y)
+            for (int x = 2; x < w_ - 2; ++x) {
+                size_t k = At(x, y);
+                float gx = 0.5f * (std::abs(curl_[k + 1]) - std::abs(curl_[k - 1]));
+                float gy = 0.5f * (std::abs(curl_[k + w_]) - std::abs(curl_[k - w_]));
+                float len = std::sqrt(gx * gx + gy * gy) + 1e-5f;
+                gx /= len;
+                gy /= len;
+                u_[k] += float(dt) * confine * gy * curl_[k];
+                v_[k] -= float(dt) * confine * gx * curl_[k];
+            }
+        if (fire) {
+            // Heat rises; a little wobble keeps the flames alive.
+            for (int y = 1; y < h_ - 1; ++y)
+                for (int x = 1; x < w_ - 1; ++x) {
+                    size_t k = At(x, y);
+                    float t = r_[k];
+                    if (t > 0.01f) {
+                        v_[k] -= float(dt) * 190.0f * t;
+                        u_[k] += float(dt) * 70.0f * t *
+                                 float(std::sin(time_ * 11.0 + y * 0.8 + x * 0.45) +
+                                       0.5 * std::sin(time_ * 23.0 - y * 1.7 + x * 0.9));
+                    }
+                }
+        }
+        // Make it incompressible: pressure from the divergence, then subtract
+        // its gradient.
+        for (int y = 1; y < h_ - 1; ++y)
+            for (int x = 1; x < w_ - 1; ++x) {
+                size_t k = At(x, y);
+                div_[k] = 0.5f * (u_[k + 1] - u_[k - 1] + v_[k + w_] - v_[k - w_]);
+                p_[k] *= 0.8f;
+            }
+        // Red-black Gauss-Seidel.
+        for (int it = 0; it < 14; ++it)
+            for (int color = 0; color < 2; ++color)
+                for (int y = 1; y < h_ - 1; ++y)
+                    for (int x = 1 + ((y + color) & 1); x < w_ - 1; x += 2) {
+                        size_t k = At(x, y);
+                        p_[k] = (p_[k - 1] + p_[k + 1] + p_[k - w_] + p_[k + w_] - div_[k]) * 0.25f;
+                    }
+        for (int y = 1; y < h_ - 1; ++y)
+            for (int x = 1; x < w_ - 1; ++x) {
+                size_t k = At(x, y);
+                u_[k] -= 0.5f * (p_[k + 1] - p_[k - 1]);
+                v_[k] -= 0.5f * (p_[k + w_] - p_[k - w_]);
+            }
+        // Carry everything along (semi-Lagrangian), losing a little each step.
+        const float keepVel = float(1.0 / (1.0 + (fire ? 1.2 : 0.25) * dt));
+        const float keepDye = float(1.0 / (1.0 + (fire ? 2.8 : 1.1) * dt));
+        float peakDye = 0, peakVel = 0;
+        for (int y = 1; y < h_ - 1; ++y)
+            for (int x = 1; x < w_ - 1; ++x) {
+                size_t k = At(x, y);
+                double bx = x - u_[k] * dt, by = y - v_[k] * dt;
+                u2_[k] = Bilinear(u_, bx, by) * keepVel;
+                v2_[k] = Bilinear(v_, bx, by) * keepVel;
+                r2_[k] = Bilinear(r_, bx, by) * keepDye;
+                if (!fire) {
+                    g2_[k] = Bilinear(g_, bx, by) * keepDye;
+                    b2_[k] = Bilinear(bl_, bx, by) * keepDye;
+                    peakDye = std::max({peakDye, r2_[k], g2_[k], b2_[k]});
+                } else {
+                    peakDye = std::max(peakDye, r2_[k]);
+                }
+                peakVel = std::max(peakVel, std::abs(u2_[k]) + std::abs(v2_[k]));
+            }
+        std::swap(u_, u2_);
+        std::swap(v_, v2_);
+        std::swap(r_, r2_);
+        if (!fire) {
+            std::swap(g_, g2_);
+            std::swap(bl_, b2_);
+        }
+        // Walls: nothing flows out of the desktop.
+        for (int x = 0; x < w_; ++x)
+            for (int y : {0, h_ - 1}) {
+                size_t k = At(x, y);
+                u_[k] = v_[k] = 0;
+            }
+        for (int y = 0; y < h_; ++y)
+            for (int x : {0, w_ - 1}) {
+                size_t k = At(x, y);
+                u_[k] = v_[k] = 0;
+            }
+        bool still = peakDye < 0.004f && peakVel < 0.05f;
+        if (still && active_) {
+            for (auto* f : {&u_, &v_, &p_, &r_, &g_, &bl_})
+                std::fill(f->begin(), f->end(), 0.0f);
+            hueOffset_ += 0.37;
+        }
+        active_ = !still;
+    }
+
+    Kind kind_ = Kind::None;
+    RECT canvas_{};
+    double strength_ = 0.5, cell_ = 8, acc_ = 0, time_ = 0, hueOffset_ = 0.55;
+    int w_ = 0, h_ = 0;
+    bool active_ = false, havePointer_ = false;
+    double lastX_ = 0, lastY_ = 0, lastStir_ = 0;
+    // Water: a_ (now) and b_ (before). Air: velocity u_, v_ (cells a
+    // second), pressure p_, dye r_, g_, bl_ (fire: heat in r_).
+    std::vector<float> a_, b_, u_, v_, u2_, v2_, p_, div_, curl_, r_, g_, bl_, r2_, g2_, b2_;
+};
+
+// Draws a Sim's patch over a monitor's wallpaper with Direct2D effects.
+class Layer {
+   public:
+    void Reset() {
+        out_.Reset();
+        mix_.Reset();
+        displace_.Reset();
+        lightScale_.Reset();
+        shiftScale_.Reset();
+        lightBmp_.Reset();
+        shiftBmp_.Reset();
+        context_ = nullptr;
+        bw_ = bh_ = 0;
+        built_ = Kind::None;
+    }
+
+    // base: the wallpaper as it shows on this monitor, in its own pixels.
+    // rect: the monitor in desktop px. Returns the picture to draw (base
+    // itself when there's nothing to add), or nullptr after a failure.
+    ID2D1Image* Apply(ID2D1DeviceContext* dc, ID2D1Image* base, const Sim& sim,
+                      const RECT& rect) {
+        if (sim.kind() == Kind::None || !sim.Active())
+            return base;
+        sim.Sample(rect, patch_);
+        return Apply(dc, base, patch_, sim.kind(),
+                     D2D1::Matrix3x2F::Translation(-float(rect.left), -float(rect.top)));
+    }
+
+    // The same with a patch sampled elsewhere (another process) and any
+    // placement: toTarget maps desktop px to the pixels drawn into.
+    ID2D1Image* Apply(ID2D1DeviceContext* dc, ID2D1Image* base, const Patch& patch, Kind kind,
+                      const D2D1_MATRIX_3X2_F& toTarget) {
+        if (kind == Kind::None || patch.w <= 0 || patch.h <= 0 ||
+            (kind == Kind::Ripple && patch.shift.size() != patch.light.size()))
+            return base;
+        if (dc != context_ || built_ != kind)
+            Reset();
+        HRESULT hr = S_OK;
+        if (!mix_) {
+            context_ = dc;
+            built_ = kind;
+            hr = Build(dc, kind);
+            if (FAILED(hr)) {
+                Reset();
+                return nullptr;
+            }
+        }
+        if (patch.w != bw_ || patch.h != bh_) {
+            auto props = D2D1::BitmapProperties1(
+                D2D1_BITMAP_OPTIONS_NONE,
+                D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED));
+            bw_ = patch.w;
+            bh_ = patch.h;
+            hr = dc->CreateBitmap(D2D1::SizeU(bw_, bh_), patch.light.data(), bw_ * 4, props,
+                                  lightBmp_.put());
+            if (SUCCEEDED(hr) && kind == Kind::Ripple)
+                hr = dc->CreateBitmap(D2D1::SizeU(bw_, bh_), patch.shift.data(), bw_ * 4, props,
+                                      shiftBmp_.put());
+            if (FAILED(hr)) {
+                Reset();
+                return nullptr;
+            }
+            lightScale_->SetInput(0, lightBmp_.get());
+            if (shiftScale_)
+                shiftScale_->SetInput(0, shiftBmp_.get());
+        } else {
+            lightBmp_->CopyFromMemory(nullptr, patch.light.data(), bw_ * 4);
+            if (shiftBmp_)
+                shiftBmp_->CopyFromMemory(nullptr, patch.shift.data(), bw_ * 4);
+        }
+        // Grid cells -> desktop px -> the target's pixels.
+        D2D1_MATRIX_3X2_F place =
+            D2D1::Matrix3x2F::Scale(float(patch.cell), float(patch.cell)) *
+            D2D1::Matrix3x2F::Translation(float(patch.x), float(patch.y)) * toTarget;
+        Set(lightScale_.get(), D2D1_2DAFFINETRANSFORM_PROP_TRANSFORM_MATRIX, place);
+        if (shiftScale_) {
+            Set(shiftScale_.get(), D2D1_2DAFFINETRANSFORM_PROP_TRANSFORM_MATRIX, place);
+            displace_->SetInput(0, base);
+        } else {
+            mix_->SetInput(0, base);
+        }
+        return out_.get();
+    }
+
+   private:
+    template <class T>
+    static HRESULT Set(ID2D1Effect* e, UINT32 index, const T& value) {
+        return e->SetValue(index, D2D1_PROPERTY_TYPE_UNKNOWN,
+                           reinterpret_cast<const BYTE*>(&value), sizeof(value));
+    }
+
+    HRESULT Scaler(ID2D1DeviceContext* dc, Ptr<ID2D1Effect>& e) {
+        HRESULT hr = dc->CreateEffect(CLSID_D2D12DAffineTransform, e.put());
+        if (SUCCEEDED(hr))
+            Set(e.get(), D2D1_2DAFFINETRANSFORM_PROP_INTERPOLATION_MODE,
+                D2D1_2DAFFINETRANSFORM_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC);
+        if (SUCCEEDED(hr))
+            Set(e.get(), D2D1_2DAFFINETRANSFORM_PROP_BORDER_MODE, D2D1_BORDER_MODE_HARD);
+        return hr;
+    }
+
+    HRESULT Build(ID2D1DeviceContext* dc, Kind kind) {
+        HRESULT hr = Scaler(dc, lightScale_);
+        if (SUCCEEDED(hr))
+            hr = dc->CreateEffect(CLSID_D2D1Composite, mix_.put());
+        if (FAILED(hr))
+            return hr;
+        // Water highlights and shading, smoke and fire all lie over the
+        // picture (fire added as light turned purple on blue wallpapers).
+        Set(mix_.get(), D2D1_COMPOSITE_PROP_MODE, D2D1_COMPOSITE_MODE_SOURCE_OVER);
+        if (kind == Kind::Ripple) {
+            hr = Scaler(dc, shiftScale_);
+            if (SUCCEEDED(hr))
+                hr = dc->CreateEffect(CLSID_D2D1DisplacementMap, displace_.put());
+            if (FAILED(hr))
+                return hr;
+            // 128 means still water; the extremes move a pixel this far.
+            Set(displace_.get(), D2D1_DISPLACEMENTMAP_PROP_SCALE, 64.0f);
+            Set(displace_.get(), D2D1_DISPLACEMENTMAP_PROP_X_CHANNEL_SELECT,
+                D2D1_CHANNEL_SELECTOR_R);
+            Set(displace_.get(), D2D1_DISPLACEMENTMAP_PROP_Y_CHANNEL_SELECT,
+                D2D1_CHANNEL_SELECTOR_G);
+            displace_->SetInputEffect(1, shiftScale_.get());
+            mix_->SetInputEffect(0, displace_.get());
+        }
+        mix_->SetInputEffect(1, lightScale_.get());
+        mix_->GetOutput(out_.put());
+        return S_OK;
+    }
+
+    ID2D1DeviceContext* context_ = nullptr;
+    Kind built_ = Kind::None;
+    Patch patch_;
+    int bw_ = 0, bh_ = 0;
+    Ptr<ID2D1Bitmap1> shiftBmp_, lightBmp_;
+    Ptr<ID2D1Effect> shiftScale_, lightScale_, displace_, mix_;
+    Ptr<ID2D1Image> out_;
+};
+
+}  // namespace fx
+// ==== mousefx end ====
+
+// The mouse effect: one simulation over every monitor (render thread only).
+fx::Kind g_effect = fx::Kind::None;
+double g_effectStrength = 0.5;
+fx::Sim g_fx;
+
+struct Pane : Motion {
     uint64_t serial = g_nextPaneSerial++;
     Display display;
     Options options;
@@ -617,7 +1319,9 @@ struct Pane {
     HBITMAP bitmap = nullptr;
     void* pixels = nullptr;
     int width = 0, height = 0, cacheWidth = 0, cacheHeight = 0;
-    int cropX = 0, cropY = 0;  // Whole-pixel offsets when subpixel is off.
+    // Span: this pane's cache is cut from the shared canvas at this offset.
+    bool spanned = false;
+    int canvasWidth = 0, canvasHeight = 0, canvasX = 0, canvasY = 0;
     // GPU renderer: Direct2D into a composition swap chain, attached to the
     // window through DirectComposition.
     IDXGISwapChain1* swap = nullptr;
@@ -630,16 +1334,16 @@ struct Pane {
     ID2D1Effect* colorEffect = nullptr;
     ID2D1Effect* whiteEffect = nullptr;
     ID2D1Image* output = nullptr;  // Image drawn each frame.
+    // Mouse effect: the picture placed on the monitor as an effect input,
+    // and the effect over it.
+    ID2D1Effect* placeEffect = nullptr;
+    fx::Layer fxLayer;
+    bool fxWired = false;
     bool effectsDisabled = false;
     bool dirty = true;
     double retryRender = 0;
     int failures = 0;
     double perspectiveZoom = 1;
-    // Motion state.
-    double x = 0, y = 0, vx = 0, vy = 0, acceptedX = 0, acceptedY = 0;
-    double submittedX = 0, submittedY = 0;
-    double tiltX = 0, tiltY = 0, tiltVx = 0, tiltVy = 0;
-    double submittedTiltX = 0, submittedTiltY = 0;
     bool paused = false;
     // Image bookkeeping.
     std::wstring path, pendingPath, failedPath;
@@ -651,6 +1355,11 @@ struct Pane {
     Pane& operator=(const Pane&) = delete;
     void FreeRenderer() {
         bool composed = compositionTarget || visual;
+        fxLayer.Reset();
+        fxWired = false;
+        if (placeEffect)
+            placeEffect->Release();
+        placeEffect = nullptr;
         if (output)
             output->Release();
         if (whiteEffect)
@@ -781,6 +1490,8 @@ void ReadPerspective(Options& options, const std::wstring& prefix) {
         Wh_GetIntSetting((prefix + L"perspectiveAutoZoom").c_str()) != 0;
 }
 void ReadSettings() {
+    g_effect = fx::KindFromName(StringSetting(L"effect"));
+    g_effectStrength = std::clamp(Wh_GetIntSetting(L"effectStrength"), 10, 100) / 100.0;
     g_defaults = Preset(StringSetting(L"motionPreset"));
     if (Wh_GetIntSetting(L"manualMotion")) {
         g_defaults.x = std::clamp(Wh_GetIntSetting(L"strength"), 0, 150);
@@ -794,6 +1505,10 @@ void ReadSettings() {
     g_defaults.opposite = Wh_GetIntSetting(L"opposite") != 0;
     g_defaults.perspective = Wh_GetIntSetting(L"perspective") != 0;
     ReadPerspective(g_defaults, L"");
+    std::wstring layout = StringSetting(L"monitorLayout");
+    g_layoutMode = layout == L"canvas"     ? Layout::Canvas
+                   : layout == L"separate" ? Layout::Separate
+                                           : Layout::Auto;
     g_independent = Wh_GetIntSetting(L"independent") != 0;
     g_pauseFullscreen = Wh_GetIntSetting(L"pauseFullscreen") != 0;
     g_requestedFps = Wh_GetIntSetting(L"smoothFps");
@@ -848,9 +1563,12 @@ void ReadSettings() {
     }
 }
 
+bool UsesPerspective(const Options& options) {
+    return g_smoothRendering && options.perspective &&
+           (options.perspectiveX || options.perspectiveY);
+}
 bool UsesPerspective(const Pane& pane) {
-    return g_smoothRendering && pane.options.perspective &&
-           (pane.options.perspectiveX || pane.options.perspectiveY);
+    return UsesPerspective(pane.options);
 }
 bool UsesHdr(const Pane& pane) {
     return g_smoothRendering && g_hdrColorManagement && pane.display.hdr;
@@ -1142,6 +1860,12 @@ void RefreshImage(Pane& pane) {
     request.stamp = stamp;
     request.width = pane.cacheWidth;
     request.height = pane.cacheHeight;
+    if (pane.spanned) {
+        request.canvasWidth = pane.canvasWidth;
+        request.canvasHeight = pane.canvasHeight;
+        request.canvasX = pane.canvasX;
+        request.canvasY = pane.canvasY;
+    }
     RequestLoad(std::move(request));
 }
 bool InstallImage(Pane& pane, LoadResult& result) {
@@ -1152,11 +1876,8 @@ bool InstallImage(Pane& pane, LoadResult& result) {
     pane.path = result.path;
     pane.stamp = result.stamp;
     pane.failedPath.clear();
-    pane.x = pane.y = pane.vx = pane.vy = 0;
-    pane.acceptedX = pane.acceptedY = 0;
-    pane.submittedX = pane.submittedY = 0;
-    pane.tiltX = pane.tiltY = pane.tiltVx = pane.tiltVy = 0;
-    pane.submittedTiltX = pane.submittedTiltY = 0;
+    // On one canvas the next frame copies the shared motion instead.
+    static_cast<Motion&>(pane) = Motion{};
     pane.cropX = pane.options.x;
     pane.cropY = pane.options.y;
     pane.retryRender = 0;
@@ -1600,6 +2321,8 @@ void RenderFailed(Pane& pane, HRESULT hr, const wchar_t* stage) {
            pane.display.name.c_str(), static_cast<unsigned long>(hr),
            static_cast<int>(delay));
 }
+bool RenderWithEffect(Pane& pane);
+
 bool Render(Pane& pane) {
     if (!pane.pixels || !pane.window || ClockMs() < pane.retryRender ||
         !EnsureDevice())
@@ -1610,6 +2333,18 @@ bool Render(Pane& pane) {
         if (FAILED(hr)) {
             RenderFailed(pane, hr, L"setup");
             return false;
+        }
+    }
+    if (g_effect != fx::Kind::None && g_fx.Active() && !pane.paused)
+        return RenderWithEffect(pane);
+    if (pane.fxWired) {
+        // Back to the plain chain: color management reads the picture again.
+        pane.fxWired = false;
+        if (pane.colorEffect) {
+            if (pane.perspectiveEffect)
+                pane.colorEffect->SetInputEffect(0, pane.perspectiveEffect);
+            else
+                pane.colorEffect->SetInput(0, pane.source);
         }
     }
     pane.context->BeginDraw();
@@ -1649,6 +2384,77 @@ bool Render(Pane& pane) {
 
 // ---------------------------------------------------------------------------
 // Fullscreen pause and motion.
+
+// The picture on the monitor (moved, or tilted by perspective) -> the mouse
+// effect -> [color management] -> the swap chain.
+bool RenderWithEffect(Pane& pane) {
+    HRESULT hr = S_OK;
+    ID2D1Image* placed = nullptr;  // Owned here.
+    if (pane.perspectiveEffect) {
+        hr = SetProperty(pane.perspectiveEffect, kTransform3DMatrix, PerspectiveMatrix(pane));
+        if (SUCCEEDED(hr))
+            pane.perspectiveEffect->GetOutput(&placed);
+    } else {
+        if (!pane.placeEffect) {
+            hr = pane.context->CreateEffect(CLSID_D2D12DAffineTransform, &pane.placeEffect);
+            if (SUCCEEDED(hr)) {
+                pane.placeEffect->SetInput(0, pane.source);
+                SetProperty(pane.placeEffect, D2D1_2DAFFINETRANSFORM_PROP_BORDER_MODE,
+                            D2D1_BORDER_MODE_HARD);
+            }
+        }
+        if (SUCCEEDED(hr)) {
+            double x = g_smoothRendering ? pane.options.x + pane.x : pane.cropX;
+            double y = g_smoothRendering ? pane.options.y + pane.y : pane.cropY;
+            hr = SetProperty(pane.placeEffect, D2D1_2DAFFINETRANSFORM_PROP_TRANSFORM_MATRIX,
+                             D2D1::Matrix3x2F::Translation(float(-x), float(-y)));
+            pane.placeEffect->GetOutput(&placed);
+        }
+    }
+    ID2D1Image* picture = nullptr;  // Not owned.
+    if (SUCCEEDED(hr) && placed) {
+        picture = pane.fxLayer.Apply(pane.context, placed, g_fx, pane.display.rect);
+        if (!picture) {
+            Wh_Log(L"Mouse effect unavailable on %s; drawing without it",
+                   pane.display.name.c_str());
+            picture = placed;
+        }
+    }
+    if (SUCCEEDED(hr) && picture) {
+        pane.context->BeginDraw();
+        pane.context->Clear(D2D1::ColorF(0, 0, 0, 1));
+        pane.context->SetTransform(D2D1::Matrix3x2F::Identity());
+        if (pane.colorEffect) {
+            pane.colorEffect->SetInput(0, picture);
+            pane.fxWired = true;
+            pane.context->DrawImage(pane.output, nullptr, nullptr,
+                                    D2D1_INTERPOLATION_MODE_LINEAR,
+                                    D2D1_COMPOSITE_MODE_SOURCE_OVER);
+        } else {
+            pane.context->DrawImage(picture, nullptr, nullptr, D2D1_INTERPOLATION_MODE_LINEAR,
+                                    D2D1_COMPOSITE_MODE_SOURCE_OVER);
+        }
+        hr = pane.context->EndDraw();
+    }
+    if (placed)
+        placed->Release();
+    if (SUCCEEDED(hr) && !picture)
+        hr = E_FAIL;
+    if (SUCCEEDED(hr)) {
+        DXGI_PRESENT_PARAMETERS present{};
+        hr = pane.swap->Present1(0, 0, &present);
+    }
+    if (FAILED(hr)) {
+        RenderFailed(pane, hr, L"drawing");
+        return false;
+    }
+    pane.failures = 0;
+    g_deviceLosses = 0;
+    pane.dirty = false;
+    if (!pane.shown)
+        pane.shown = Position(pane, SWP_SHOWWINDOW);
+    return true;
+}
 
 bool Covers(const RECT& window, const RECT& monitor) {
     return window.left <= monitor.left && window.top <= monitor.top &&
@@ -1693,13 +2499,13 @@ void Normalized(const RECT& rect, POINT cursor, double& x, double& y) {
     y = std::clamp(2.0 * (cursor.y - rect.top) / (rect.bottom - rect.top) - 1.0,
                    -1.0, 1.0);
 }
-void AcceptInput(Pane& pane, double nx, double ny) {
-    double dx = nx - pane.acceptedX, dy = ny - pane.acceptedY;
+void AcceptInput(Motion& m, const Options& o, double nx, double ny) {
+    double dx = nx - m.acceptedX, dy = ny - m.acceptedY;
     double distance = std::hypot(dx, dy);
-    if (distance > pane.options.threshold) {
-        double fraction = 1.0 - pane.options.threshold / distance;
-        pane.acceptedX += dx * fraction;
-        pane.acceptedY += dy * fraction;
+    if (distance > o.threshold) {
+        double fraction = 1.0 - o.threshold / distance;
+        m.acceptedX += dx * fraction;
+        m.acceptedY += dy * fraction;
     }
 }
 void SpringAxis(double& position,
@@ -1723,45 +2529,43 @@ void SpringAxis(double& position,
         velocity = 0;
     }
 }
-bool Advance(Pane& pane, double elapsed) {
-    double sign = pane.options.opposite ? 1.0 : -1.0;
-    double omega = 4.744 / (pane.options.response / 1000.0);
+bool Advance(Motion& m, const Options& o, double elapsed) {
+    double sign = o.opposite ? 1.0 : -1.0;
+    double omega = 4.744 / (o.response / 1000.0);
     // Avoid a jump after a long stall or suspend; normal frame-rate changes
     // remain time-based.
     double dt = std::clamp(elapsed, 0.0, 50.0) / 1000.0;
-    SpringAxis(pane.x, pane.vx, sign * pane.acceptedX * pane.options.x, omega,
-               dt, pane.options.x);
-    SpringAxis(pane.y, pane.vy, sign * pane.acceptedY * pane.options.y, omega,
-               dt, pane.options.y);
-    bool perspective = UsesPerspective(pane);
+    SpringAxis(m.x, m.vx, sign * m.acceptedX * o.x, omega, dt, o.x);
+    SpringAxis(m.y, m.vy, sign * m.acceptedY * o.y, omega, dt, o.y);
+    bool perspective = UsesPerspective(o);
     if (perspective) {
         // Normalized axes also allow perspective with zero travel.
-        SpringAxis(pane.tiltX, pane.tiltVx, sign * pane.acceptedX, omega, dt,
-                   1);
-        SpringAxis(pane.tiltY, pane.tiltVy, sign * pane.acceptedY, omega, dt,
-                   1);
+        SpringAxis(m.tiltX, m.tiltVx, sign * m.acceptedX, omega, dt, 1);
+        SpringAxis(m.tiltY, m.tiltVy, sign * m.acceptedY, omega, dt, 1);
     }
-    int x = std::clamp(pane.options.x + int(std::lround(pane.x)), 0,
-                       2 * pane.options.x);
-    int y = std::clamp(pane.options.y + int(std::lround(pane.y)), 0,
-                       2 * pane.options.y);
+    int x = std::clamp(o.x + int(std::lround(m.x)), 0, 2 * o.x);
+    int y = std::clamp(o.y + int(std::lround(m.y)), 0, 2 * o.y);
     bool changed = g_smoothRendering
-                       ? std::abs(pane.x - pane.submittedX) >= 0.005 ||
-                             std::abs(pane.y - pane.submittedY) >= 0.005
-                       : x != pane.cropX || y != pane.cropY;
-    changed =
-        changed || (perspective &&
-                    (std::abs(pane.tiltX - pane.submittedTiltX) >= 0.00001 ||
-                     std::abs(pane.tiltY - pane.submittedTiltY) >= 0.00001));
-    pane.cropX = x;
-    pane.cropY = y;
+                       ? std::abs(m.x - m.submittedX) >= 0.005 ||
+                             std::abs(m.y - m.submittedY) >= 0.005
+                       : x != m.cropX || y != m.cropY;
+    changed = changed ||
+              (perspective && (std::abs(m.tiltX - m.submittedTiltX) >= 0.00001 ||
+                               std::abs(m.tiltY - m.submittedTiltY) >= 0.00001));
+    m.cropX = x;
+    m.cropY = y;
     if (changed) {
-        pane.submittedX = pane.x;
-        pane.submittedY = pane.y;
-        pane.submittedTiltX = pane.tiltX;
-        pane.submittedTiltY = pane.tiltY;
+        m.submittedX = m.x;
+        m.submittedY = m.y;
+        m.submittedTiltX = m.tiltX;
+        m.submittedTiltY = m.tiltY;
     }
     return changed;
+}
+bool StillMoving(const Motion& m, const Options& o) {
+    return std::abs(m.vx) > 0.005 || std::abs(m.vy) > 0.005 ||
+           (UsesPerspective(o) &&
+            (std::abs(m.tiltVx) > 0.005 || std::abs(m.tiltVy) > 0.005));
 }
 bool ShouldAnimate(const Pane& pane, const Display& active) {
     return !pane.paused && (!g_independent || pane.display.name == active.name);
@@ -1784,24 +2588,62 @@ Activity Tick() {
                 break;
             }
     double nx = 0, ny = 0;
+    // One canvas measures the cursor against all monitors together, so a
+    // pointer anywhere on the desktop gives every monitor the same offset.
     if (active)
-        Normalized(active->rect, cursor, nx, ny);
-    bool moving = false, animatable = false;
+        Normalized(g_canvas ? g_canvasRect : active->rect, cursor, nx, ny);
+    bool moving = false, animatable = false, canvasChanged = false;
+    // The mouse effect: one surface over every monitor, stepped here and
+    // drawn by each pane while it shows.
+    if (g_effect != fx::Kind::None && !IsRectEmpty(&g_canvasRect)) {
+        g_fx.Configure(g_effect, g_canvasRect, g_effectStrength);
+        bool was = g_fx.Active();
+        bool now = g_fx.Step(cursor.x, cursor.y, haveCursor, elapsed / 1000.0);
+        if (was || now)
+            for (auto& p : *g_panes)
+                if (p->pixels && p->window && !p->paused)
+                    p->dirty = true;
+        moving = moving || now;
+    }
+    if (g_canvas && haveCursor) {
+        bool live = false;
+        for (const auto& p : *g_panes)
+            if (p->pixels && p->window && !p->paused) {
+                live = true;
+                break;
+            }
+        if (live) {
+            if (active)
+                AcceptInput(g_canvasMotion, g_canvasOptions, nx, ny);
+            canvasChanged = Advance(g_canvasMotion, g_canvasOptions, elapsed);
+            moving = moving || canvasChanged ||
+                     StillMoving(g_canvasMotion, g_canvasOptions);
+        }
+    }
     for (auto& p : *g_panes) {
         if (!p->pixels || !p->window)
             continue;
         if (!p->paused && haveCursor) {
             animatable = true;
-            if (active && ShouldAnimate(*p, *active))
-                AcceptInput(*p, nx, ny);
-            if (Advance(*p, elapsed)) {
-                moving = true;
-                p->dirty = true;
+            if (g_canvas) {
+                // Every monitor takes the shared state, including one whose
+                // image just loaded or that was paused.
+                const Motion& c = g_canvasMotion;
+                bool behind = p->submittedX != c.submittedX ||
+                              p->submittedY != c.submittedY ||
+                              p->cropX != c.cropX || p->cropY != c.cropY;
+                static_cast<Motion&>(*p) = c;
+                if (canvasChanged || behind)
+                    p->dirty = true;
+            } else {
+                if (active && ShouldAnimate(*p, *active))
+                    AcceptInput(*p, p->options, nx, ny);
+                if (Advance(*p, p->options, elapsed)) {
+                    moving = true;
+                    p->dirty = true;
+                }
+                moving = moving || StillMoving(*p, p->options);
             }
-            moving =
-                moving || std::abs(p->vx) > 0.005 || std::abs(p->vy) > 0.005 ||
-                (UsesPerspective(*p) &&
-                 (std::abs(p->tiltVx) > 0.005 || std::abs(p->tiltVy) > 0.005));
         }
         // New images, retries and device recovery also go through here.
         if (p->dirty && now >= p->retryRender)
@@ -1872,17 +2714,51 @@ void CreateWallpaperInterface() {
         Wh_Log(L"IDesktopWallpaper unavailable; using the common wallpaper");
 }
 
-void Rebuild(const std::vector<Display>& layout, HWND parent, HWND icons) {
+// Windows' wallpaper position, or `fallback` if Explorer can't be asked.
+bool WallpaperSpans(bool fallback) {
+    DESKTOP_WALLPAPER_POSITION position{};
+    if (!g_wallpaper || FAILED(g_wallpaper->GetPosition(&position)))
+        return fallback;
+    return static_cast<int>(position) == kWallpaperSpan;
+}
+bool WantsCanvas(bool span) {
+    return g_layoutMode == Layout::Canvas ||
+           (g_layoutMode == Layout::Auto && span);
+}
+
+void Rebuild(const std::vector<Display>& layout,
+             HWND parent,
+             HWND icons,
+             bool span) {
     g_rebuilding = true;
     g_rebuild = false;
     g_retryWindows = false;
     g_panes->clear();
     // After an Explorer restart, reconnect to the new shell.
-    if (parent != g_parent && parent)
+    if (parent != g_parent && parent) {
         CreateWallpaperInterface();
+        span = WallpaperSpans(span);
+    }
     g_layout = layout;
     g_parent = parent;
     g_icons = icons;
+    g_span = span;
+    g_canvas = WantsCanvas(span);
+    // The bounding box of every monitor, as Windows uses for Span.
+    g_canvasRect = {};
+    for (size_t i = 0; i < layout.size(); ++i) {
+        if (i == 0)
+            g_canvasRect = layout[i].rect;
+        else
+            UnionRect(&g_canvasRect, &g_canvasRect, &layout[i].rect);
+    }
+    // One canvas moves as one surface: one set of motion values, no
+    // perspective (each monitor would tilt around its own center).
+    g_canvasOptions = g_defaults;
+    g_canvasOptions.perspective = false;
+    g_canvasMotion = Motion{};
+    g_canvasMotion.cropX = g_canvasOptions.x;
+    g_canvasMotion.cropY = g_canvasOptions.y;
     // A new layout or new settings deserve a fresh attempt at the GPU path.
     g_deviceRetryAt = 0;
     g_deviceFailures = 0;
@@ -1902,9 +2778,15 @@ void Rebuild(const std::vector<Display>& layout, HWND parent, HWND icons) {
     if (g_parent) {
         Wh_Log(L"Desktop layout: %s",
                g_icons ? L"layered (Progman)" : L"classic (WorkerW)");
+        Wh_Log(L"Monitors: %s, wallpaper %s, bounds=(%ld,%ld,%ld,%ld)",
+               g_canvas ? L"one canvas" : L"separate",
+               g_span ? L"spanned" : L"per monitor", g_canvasRect.left,
+               g_canvasRect.top, g_canvasRect.right, g_canvasRect.bottom);
+        // Settings per monitor first: a spanned image needs the largest
+        // travel to size the shared canvas.
+        std::vector<std::pair<const Display*, Options>> planned;
+        int marginX = 0, marginY = 0;
         for (const auto& d : layout) {
-            if (WaitForSingleObject(g_stop, 0) != WAIT_TIMEOUT)
-                break;
             Wh_Log(
                 L"Monitor %s, rect=(%ld,%ld,%ld,%ld), id=%s, hdr=%d, "
                 L"sdrWhite=%lu nits",
@@ -1914,6 +2796,27 @@ void Rebuild(const std::vector<Display>& layout, HWND parent, HWND icons) {
             Options options = OptionsFor(d);
             if (!options.enabled)
                 continue;
+            if (g_canvas) {
+                std::wstring image = std::move(options.image);
+                options = g_canvasOptions;
+                options.image = std::move(image);
+            }
+            if (g_span && options.image.empty()) {
+                marginX = std::max(marginX, options.x);
+                marginY = std::max(marginY, options.y);
+            }
+            planned.emplace_back(&d, std::move(options));
+        }
+        // The spanned image fills the bounding box plus the travel margin,
+        // centered, like Windows' Span with room to move.
+        const int canvasWidth =
+            g_canvasRect.right - g_canvasRect.left + 2 * marginX;
+        const int canvasHeight =
+            g_canvasRect.bottom - g_canvasRect.top + 2 * marginY;
+        for (auto& [display, options] : planned) {
+            if (WaitForSingleObject(g_stop, 0) != WAIT_TIMEOUT)
+                break;
+            const Display& d = *display;
             auto p = std::make_unique<Pane>();
             p->display = d;
             p->options = options;
@@ -1925,6 +2828,15 @@ void Rebuild(const std::vector<Display>& layout, HWND parent, HWND icons) {
             p->cacheHeight = p->height + 2 * options.y;
             p->cropX = options.x;
             p->cropY = options.y;
+            p->spanned = g_span && options.image.empty();
+            if (p->spanned) {
+                // Where this pane's cache (monitor plus its travel) starts
+                // on the canvas.
+                p->canvasWidth = canvasWidth;
+                p->canvasHeight = canvasHeight;
+                p->canvasX = d.rect.left - g_canvasRect.left + marginX - options.x;
+                p->canvasY = d.rect.top - g_canvasRect.top + marginY - options.y;
+            }
             p->perspectiveZoom = PerspectiveZoom(*p);
             // The pane is a child of Explorer's wallpaper host, created by
             // this process. It has no redirection surface: content comes only
@@ -1970,9 +2882,12 @@ void Maintenance() {
             parent = FindWallpaperHost(icons);
         }
     }
+    // Switching Windows' wallpaper to or from Span keeps the same file, so
+    // it is watched separately.
+    bool span = WallpaperSpans(g_span);
     if (g_rebuild || g_retryWindows || parent != g_parent || icons != g_icons ||
-        !SameLayout(layout, g_layout)) {
-        Rebuild(layout, parent, icons);
+        !SameLayout(layout, g_layout) || span != g_span) {
+        Rebuild(layout, parent, icons, span);
         return;
     }
     g_layout = layout;
@@ -2199,6 +3114,12 @@ void WhTool_ModUninit() {
 
 bool g_isToolModProcessLauncher;
 HANDLE g_toolModProcessMutex;
+// Windhawk doesn't always call Wh_ModAfterInit when a mod is turned on from
+// outside its app (the installer): a short timer starts the process too. A
+// second start is harmless (the tool process's mutex sends it away).
+volatile LONG g_toolLaunched;
+HANDLE g_launchStop, g_launchThread;
+void LaunchToolProcess();
 
 void WINAPI EntryPoint_Hook() {
     Wh_Log(L">");
@@ -2281,11 +3202,32 @@ BOOL Wh_ModInit() {
     }
 
     g_isToolModProcessLauncher = true;
+    g_launchStop = CreateEvent(nullptr, TRUE, FALSE, nullptr);
+    if (g_launchStop) {
+        g_launchThread = CreateThread(
+            nullptr, 0,
+            [](void*) WINAPI -> DWORD {
+                if (WaitForSingleObject(g_launchStop, 3000) == WAIT_TIMEOUT &&
+                    !g_toolLaunched) {
+                    Wh_Log(L"No Wh_ModAfterInit; starting the tool process from the timer");
+                    LaunchToolProcess();
+                }
+                return 0;
+            },
+            nullptr, 0, nullptr);
+    }
     return TRUE;
 }
 
 void Wh_ModAfterInit() {
     if (!g_isToolModProcessLauncher) {
+        return;
+    }
+    LaunchToolProcess();
+}
+
+void LaunchToolProcess() {
+    if (InterlockedExchange(&g_toolLaunched, 1)) {
         return;
     }
 
@@ -2355,6 +3297,16 @@ void Wh_ModSettingsChanged() {
 
 void Wh_ModUninit() {
     if (g_isToolModProcessLauncher) {
+        if (g_launchThread) {
+            SetEvent(g_launchStop);
+            WaitForSingleObject(g_launchThread, INFINITE);
+            CloseHandle(g_launchThread);
+            g_launchThread = nullptr;
+        }
+        if (g_launchStop) {
+            CloseHandle(g_launchStop);
+            g_launchStop = nullptr;
+        }
         return;
     }
 
