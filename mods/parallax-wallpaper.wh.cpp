@@ -1350,9 +1350,10 @@ struct Pane : Motion {
     ID2D1Effect* colorEffect = nullptr;
     ID2D1Effect* whiteEffect = nullptr;
     ID2D1Image* output = nullptr;  // Image drawn each frame.
-    // Mouse effect: the picture placed on the monitor as an effect input,
-    // and the effect over it.
+    // Mouse effect: the picture placed on the monitor as an effect input
+    // (moved, or tilted and cut to the screen), and the effect over it.
     ID2D1Effect* placeEffect = nullptr;
+    ID2D1Effect* fxCropEffect = nullptr;
     fx::Layer fxLayer;
     bool fxWired = false;
     bool effectsDisabled = false;
@@ -1376,6 +1377,9 @@ struct Pane : Motion {
         if (placeEffect)
             placeEffect->Release();
         placeEffect = nullptr;
+        if (fxCropEffect)
+            fxCropEffect->Release();
+        fxCropEffect = nullptr;
         if (output)
             output->Release();
         if (whiteEffect)
@@ -2404,8 +2408,19 @@ bool RenderWithEffect(Pane& pane) {
     ID2D1Image* placed = nullptr;  // Owned here.
     if (pane.perspectiveEffect) {
         hr = SetProperty(pane.perspectiveEffect, kTransform3DMatrix, PerspectiveMatrix(pane));
+        // The tilted picture's bounds box the quad, with transparent wedges
+        // around it. Cut to the screen, so ripples at an edge mirror what
+        // shows instead of reading black.
+        if (SUCCEEDED(hr) && !pane.fxCropEffect) {
+            hr = pane.context->CreateEffect(CLSID_D2D1Crop, &pane.fxCropEffect);
+            if (SUCCEEDED(hr))
+                pane.fxCropEffect->SetInputEffect(0, pane.perspectiveEffect);
+        }
         if (SUCCEEDED(hr))
-            pane.perspectiveEffect->GetOutput(&placed);
+            hr = SetProperty(pane.fxCropEffect, D2D1_CROP_PROP_RECT,
+                             D2D1::Vector4F(0, 0, float(pane.width), float(pane.height)));
+        if (SUCCEEDED(hr))
+            pane.fxCropEffect->GetOutput(&placed);
     } else {
         if (!pane.placeEffect) {
             hr = pane.context->CreateEffect(CLSID_D2D12DAffineTransform, &pane.placeEffect);
