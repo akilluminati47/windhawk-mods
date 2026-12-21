@@ -24,9 +24,21 @@
     "download": "https://akilluminati47.github.io/windhawk-mods/mods/hide-microsoft-account/hide-microsoft-account.wh.cpp"
   },
   {
+    "id": "lock-screen-all-monitors",
+    "name": "Lock Screen All Monitors",
+    "version": "0.9.6",
+    "description": "Wallpaper on every monitor at the lock and password screens: Windows' own, or your images or videos spanned or one per monitor, moving together with the mouse",
+    "updated": "2026-12-21",
+    "catalog": null,
+    "review": "https://github.com/ramensoftware/windhawk-mods/pull/8234",
+    "repo": "https://github.com/akilluminati47/lock-screen-all-monitors",
+    "page": "https://akilluminati47.github.io/windhawk-mods/mods/lock-screen-all-monitors/",
+    "download": "https://akilluminati47.github.io/windhawk-mods/mods/lock-screen-all-monitors/lock-screen-all-monitors.wh.cpp"
+  },
+  {
     "id": "media-player-dsp",
     "name": "Media Player DSP",
-    "version": "0.7",
+    "version": "0.7.2",
     "description": "The sound of AudioBurst FX / AudiophileX in Windows Media Player (classic and new), rebuilt from the original's amp presets",
     "updated": "2026-12-21",
     "catalog": null,
@@ -46,18 +58,6 @@
     "repo": "https://github.com/akilluminati47/parallax-wallpaper-multi-monitor",
     "page": "https://akilluminati47.github.io/windhawk-mods/mods/parallax-wallpaper-multi-monitor/",
     "download": "https://akilluminati47.github.io/windhawk-mods/mods/parallax-wallpaper-multi-monitor/parallax-wallpaper-multi-monitor.wh.cpp"
-  },
-  {
-    "id": "lock-screen-all-monitors",
-    "name": "Lock Screen All Monitors",
-    "version": "0.9.5",
-    "description": "Wallpaper on every monitor at the lock and password screens: Windows' own, or your images or videos spanned or one per monitor, moving together with the mouse",
-    "updated": "2026-12-14",
-    "catalog": null,
-    "review": "https://github.com/ramensoftware/windhawk-mods/pull/8234",
-    "repo": "https://github.com/akilluminati47/lock-screen-all-monitors",
-    "page": "https://akilluminati47.github.io/windhawk-mods/mods/lock-screen-all-monitors/",
-    "download": "https://akilluminati47.github.io/windhawk-mods/mods/lock-screen-all-monitors/lock-screen-all-monitors.wh.cpp"
   },
   {
     "id": "desktop-icon-grid",

@@ -2,7 +2,7 @@
 // @id              media-player-dsp
 // @name            Media Player DSP
 // @description     The sound of AudioBurst FX / AudiophileX in Windows Media Player (classic and new), rebuilt from the original's amp presets
-// @version         0.7
+// @version         0.7.2
 // @author          akilluminati47
 // @github          https://github.com/akilluminati47
 // @include         wmplayer.exe
@@ -81,7 +81,8 @@ This mod isn't affiliated with or endorsed by QO Labs.
   $name: Processing mode
   $description: >-
     Exact runs single-rate like the original. HQ runs the amp saturation 4x
-    oversampled, with no aliasing
+    oversampled, with no aliasing. The power button's menu in Media Player
+    sets this too; its choice wins until this is changed here
   $options:
   - exact: Exact (single rate, like the original)
   - hq: HQ (4x oversampled saturation)
@@ -93,7 +94,9 @@ This mod isn't affiliated with or endorsed by QO Labs.
     switches it too; changing it here overrides the button
 - activeFx: audiophileX
   $name: Active FX component
-  $description: The original runs one FX component at a time
+  $description: >-
+    The original runs one FX component at a time. The power button's menu in
+    Media Player sets this too; its choice wins until this is changed here
   $options:
   - audiophileX: AudiophileX
   - powerFx: PowerFX
@@ -103,7 +106,9 @@ This mod isn't affiliated with or endorsed by QO Labs.
   $name: Loudness
   $description: >-
     The DSP's level compared with normal playback, measured as you listen
-    (K-weighted, like LUFS). It never plays quieter than normal playback
+    (K-weighted, like LUFS). It never plays quieter than normal playback.
+    The power button's menu in Media Player sets this too; its choice wins
+    until this is changed here
   $options:
   - plus1: 1 dB louder than normal playback
   - plus2: 2 dB louder
@@ -115,11 +120,14 @@ This mod isn't affiliated with or endorsed by QO Labs.
     A Windhawk button in the new Media Player's control bar, left of the
     captions button: lit when Main power is on, faded when off. Clicking it
     switches Main power and remembers it; right-clicking it opens quick
-    settings, remembered the same way
+    settings, remembered the same way (also when the mod is turned off and on)
+    until the same setting is changed here
 - audiophileX:
   - ampType: natural
     $name: Amp selection
-    $description: The four styles of amp on the AudiophileX dial
+    $description: >-
+      The four styles of amp on the AudiophileX dial. The power button's menu
+      in Media Player sets this too; its choice wins until this is changed here
     $options:
     - natural: "Natural: tight presentation, natural vocal and fast bass"
     - reference: "Reference: rhythmic presentation, individual sounds separated"
@@ -194,7 +202,10 @@ This mod isn't affiliated with or endorsed by QO Labs.
     $description: Moves the dither noise up in frequency, where it is less audible
   - limiter: false
     $name: Output limiter
-    $description: Soft clipping just below full scale, after the volume
+    $description: >-
+      Soft clipping just below full scale, after the volume. The power
+      button's menu in Media Player sets this too; its choice wins until this
+      is changed here
   - convert8to16: true
     $name: Convert 8-bit to 16-bit
     $description: With Bit depth set to 8-bit, keep 16-bit instead
@@ -214,7 +225,8 @@ This mod isn't affiliated with or endorsed by QO Labs.
     $description: >-
       Fades the sound in where it starts fresh, so it never starts with a
       click. Pause, unpause and stop can't fade: by then Windows already holds
-      the sound around them in its buffer
+      the sound around them in its buffer. The power button's menu in Media
+      Player sets this too; its choice wins until this is changed here
   - openFade: false
     $name: On player open
     $description: The first sound after the player opens
@@ -233,6 +245,9 @@ This mod isn't affiliated with or endorsed by QO Labs.
 - beep:
   - enable: false
     $name: Enable beep sound
+    $description: >-
+      The power button's menu in Media Player sets this too; its choice wins
+      until this is changed here
   - volumeDb: -8
     $name: Volume (dB)
   - lengthMs: 50
@@ -262,7 +277,8 @@ This mod isn't affiliated with or endorsed by QO Labs.
     $description: >-
       How loud each frequency of the sound the DSP plays is, as a curve. In the
       new Media Player it is a strip above the playback controls, in the
-      player's own colours
+      player's own colours. The power button's menu in Media Player sets this
+      too; its choice wins until this is changed here
   - attach: false
     $name: Attach to the player window
     $description: >-
@@ -424,6 +440,8 @@ This mod isn't affiliated with or endorsed by QO Labs.
 #include <initializer_list>
 #include <new>
 #include <memory>
+#include <optional>
+#include <string>
 #include <unordered_map>
 #include <vector>
 
@@ -4687,8 +4705,8 @@ std::atomic<HWND> g_window{nullptr};
 
 // UI thread only. The XAML objects are released on the UI thread by
 // ReleaseUi(); [[clang::no_destroy]] keeps their destructors from running at
-// process exit, after the XAML core is gone.
-[[clang::no_destroy]] winrt::weak_ref<wuxc::AppBarButton> g_button;
+// process exit, after the XAML core is gone (weak references are safe there).
+winrt::weak_ref<wuxc::AppBarButton> g_button;
 winrt::event_token g_clickToken{};
 // The button's right-click menu. Each entry is a quick setting: value -1 is
 // an on/off item, any other value one choice of several.
@@ -4700,7 +4718,8 @@ struct MenuEntry {
 };
 [[clang::no_destroy]] wuxc::MenuFlyout g_menu{nullptr};
 winrt::event_token g_menuOpening{};
-[[clang::no_destroy]] std::vector<MenuEntry> g_menuEntries;
+// Emplaced by MakeMenu, reset on the UI thread by RemoveMenu.
+[[clang::no_destroy]] std::optional<std::vector<MenuEntry>> g_menuEntries;
 int g_shownPower = -1;  // look the button has: bit 0 on, bit 1 dark theme; -1 none yet
 bool g_loggedAnchor = false;
 int g_waitLogged = 0;  // bit flags: what the button is waiting for has been logged once
@@ -4709,20 +4728,21 @@ bool g_queueLeftNowPlaying = false;
 bool g_queueClicked = false;
 // The spectrum strip: a popup with the analyzer's frames, just above the
 // playback bar, refreshed by a timer on the UI thread.
-[[clang::no_destroy]] winrt::weak_ref<wux::FrameworkElement> g_specBar;
+winrt::weak_ref<wux::FrameworkElement> g_specBar;
 // The player's NavigationView: given a bottom margin as tall as the strip
 // while it shows, so pages end above it instead of under it.
-[[clang::no_destroy]] winrt::weak_ref<wux::FrameworkElement> g_specNav;
+winrt::weak_ref<wux::FrameworkElement> g_specNav;
 double g_specNavAdded = 0;  // bottom margin added (taken back, not reset, so
 bool g_specNavHeld = false;  // another copy's change in between survives)
-// The Now playing view's content (album art and visualization), which the
-// NavigationView doesn't hold: it fills the window behind the transport
-// controls and already keeps clear of the playback bar, so it is given just
-// the strip's height as a bottom margin.
-[[clang::no_destroy]] winrt::weak_ref<wux::FrameworkElement> g_specVis;
+// The presenter of the Now playing view's content (album art and
+// visualization), which the NavigationView doesn't hold: it fills the window
+// behind the transport controls, and its content already keeps clear of the
+// playback bar, so it is given just the strip's height as a bottom margin.
+// It's there with the bar (see NowPlayingHost), the content a moment later,
+// laid out above the strip from the start.
+winrt::weak_ref<wux::FrameworkElement> g_specVis;
 double g_specVisAdded = 0;
 bool g_specVisHeld = false;
-ULONGLONG g_specVisLookedAt = 0;
 [[clang::no_destroy]] wuxc::Primitives::Popup g_specPopup{nullptr};
 [[clang::no_destroy]] wuxc::Image g_specImage{nullptr};
 [[clang::no_destroy]] wuxm::Imaging::WriteableBitmap g_specBitmap{nullptr};
@@ -4856,7 +4876,6 @@ struct Found {
     wux::FrameworkElement exitNowPlaying{nullptr};
     wux::FrameworkElement seekSlider{nullptr};  // the playback bar's seek slider
     wux::FrameworkElement nav{nullptr};         // the NavigationView (pages and pane)
-    wux::FrameworkElement visual{nullptr};      // the Now playing view's content
     std::vector<wuxc::AppBarButton> mine;       // ours, this load's or an older one's
 };
 
@@ -4880,8 +4899,6 @@ void Walk(wux::DependencyObject const& root, Found& f) {
                     if (!f.seekSlider) f.seekSlider = fe;
                 } else if (name == L"navigationBar") {
                     if (!f.nav) f.nav = fe;
-                } else if (name == L"visualization") {
-                    if (!f.visual) f.visual = fe;
                 }
             }
         }
@@ -4959,7 +4976,10 @@ int QuickNow(Quick q) {
 }
 
 void SyncMenu() {
-    for (auto const& e : g_menuEntries) {
+    if (!g_menuEntries) {
+        return;
+    }
+    for (auto const& e : *g_menuEntries) {
         int v = QuickNow(e.quick);
         e.item.IsChecked(e.value < 0 ? v != 0 : v == e.value);
     }
@@ -4992,7 +5012,7 @@ void AddMenuItem(MenuItems const& items, PCWSTR text, Quick q, int value = -1) {
         OnMenuItem(q, value);
     });
     items.Append(it);
-    g_menuEntries.push_back({it, token, q, value});
+    g_menuEntries->push_back({it, token, q, value});
 }
 
 MenuItems AddSubMenu(MenuItems const& items, PCWSTR text) {
@@ -5003,6 +5023,7 @@ MenuItems AddSubMenu(MenuItems const& items, PCWSTR text) {
 }
 
 wuxc::MenuFlyout MakeMenu() {
+    g_menuEntries.emplace();
     g_menu = wuxc::MenuFlyout();
     auto items = g_menu.Items();
     AddMenuItem(items, L"Main power", Quick::Power);
@@ -5042,10 +5063,12 @@ void RemoveMenu() {
     } catch (...) {
     }
     g_menu.Opening(g_menuOpening);
-    for (auto const& e : g_menuEntries) {
-        e.item.Click(e.token);
+    if (g_menuEntries) {
+        for (auto const& e : *g_menuEntries) {
+            e.item.Click(e.token);
+        }
     }
-    g_menuEntries.clear();
+    g_menuEntries.reset();
     g_menu = nullptr;
 }
 
@@ -5186,6 +5209,28 @@ wux::FrameworkElement FindBar(Found const& f, wux::FrameworkElement const& conte
     for (auto const& a : up) {
         auto fe = a.try_as<wux::FrameworkElement>();
         if (fe && fe.ActualWidth() >= 0.8 * content.ActualWidth()) return fe;
+    }
+    return nullptr;
+}
+
+// The presenter of the Now playing view's content: the ContentPresenter
+// beside the transport controls' own (TransportControlsPresenter, which
+// holds the bar) in the player element's LayoutRoot. It comes with the bar.
+wux::FrameworkElement NowPlayingHost(wux::FrameworkElement const& bar) {
+    wux::DependencyObject controls{nullptr};
+    for (wux::DependencyObject o = bar; o; o = wuxm::VisualTreeHelper::GetParent(o)) {
+        if (auto fe = o.try_as<wux::FrameworkElement>(); fe && fe.Name() == L"TransportControlsPresenter") {
+            controls = o;
+            break;
+        }
+    }
+    wux::DependencyObject root = controls ? wuxm::VisualTreeHelper::GetParent(controls) : nullptr;
+    if (!root) return nullptr;
+    int n = wuxm::VisualTreeHelper::GetChildrenCount(root);
+    for (int i = 0; i < n; i++) {
+        wux::DependencyObject c = wuxm::VisualTreeHelper::GetChild(root, i);
+        if (c == controls) continue;
+        if (auto p = c.try_as<wuxc::ContentPresenter>(); p && p.Name().empty()) return p;
     }
     return nullptr;
 }
@@ -5395,12 +5440,8 @@ void UiPass() {
     }
     auto bar = g_specBar.get();
     bool barOk = bar && bar.IsLoaded();
-    // The Now playing view's content can come later than the bar: look for
-    // it every 5 s while the strip shows without it.
-    ULONGLONG now = GetTickCount64();
     if (g_specVisHeld && !g_specVis.get()) g_specVisHeld = false;  // replaced: hold the new one
-    bool lookVis = spec && g_specPopup && !g_specVis.get() && now - g_specVisLookedAt >= 5000;
-    if ((want && !buttonOk) || queue || (spec && !barOk) || lookVis) {
+    if ((want && !buttonOk) || queue || (spec && !barOk)) {
         auto window = wux::Window::Current();
         auto content = window ? window.Content() : nullptr;
         if (!content) {
@@ -5433,9 +5474,16 @@ void UiPass() {
             }
             if (f.nav && !g_specNavHeld) g_specNav = winrt::make_weak(f.nav);
         }
-        if (spec) {
-            g_specVisLookedAt = now;
-            if (f.visual && !g_specVisHeld) g_specVis = winrt::make_weak(f.visual);
+    }
+    // From the bar, a few steps up and across (no search).
+    if (spec && !g_specVis.get()) {
+        if (auto nb = g_specBar.get()) {
+            if (auto host = NowPlayingHost(nb)) {
+                g_specVis = winrt::make_weak(host);
+            } else if (!(g_waitLogged & 4)) {
+                g_waitLogged |= 4;
+                Wh_Log(L"Spectrum: no presenter for the Now playing view; its album art stays put");
+            }
         }
     }
     if (spec && g_specBar.get()) {
