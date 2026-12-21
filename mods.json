@@ -38,7 +38,7 @@
   {
     "id": "media-player-dsp",
     "name": "Media Player DSP",
-    "version": "0.7.3",
+    "version": "0.7.5",
     "description": "The sound of AudioBurst FX / AudiophileX in Windows Media Player (classic and new), rebuilt from the original's amp presets",
     "updated": "2026-12-21",
     "catalog": null,
