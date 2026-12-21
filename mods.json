@@ -1,0 +1,122 @@
+[
+  {
+    "id": "desktop-refresh-no-flash",
+    "name": "Desktop Refresh Without Flash",
+    "version": "1.1",
+    "description": "Crossfades the desktop icons when the desktop refreshes or Explorer reloads them, instead of flashing a blank/white frame. Requires Windows 11 version 24H2 or later",
+    "updated": "2026-12-21",
+    "catalog": null,
+    "review": "https://github.com/ramensoftware/windhawk-mods/pull/8742",
+    "repo": "https://github.com/akilluminati47/desktop-refresh-no-flash",
+    "page": "https://akilluminati47.github.io/windhawk-mods/mods/desktop-refresh-no-flash/",
+    "download": "https://akilluminati47.github.io/windhawk-mods/mods/desktop-refresh-no-flash/desktop-refresh-no-flash.wh.cpp"
+  },
+  {
+    "id": "hide-microsoft-account",
+    "name": "Hide Microsoft Account",
+    "version": "1.0",
+    "description": "Settings and Start look like a local account: your name shows as \"user\", your email is hidden and your picture is the blank default one",
+    "updated": "2026-12-21",
+    "catalog": null,
+    "review": "https://github.com/ramensoftware/windhawk-mods/pull/8531",
+    "repo": "https://github.com/akilluminati47/hide-microsoft-account",
+    "page": "https://akilluminati47.github.io/windhawk-mods/mods/hide-microsoft-account/",
+    "download": "https://akilluminati47.github.io/windhawk-mods/mods/hide-microsoft-account/hide-microsoft-account.wh.cpp"
+  },
+  {
+    "id": "media-player-dsp",
+    "name": "Media Player DSP",
+    "version": "0.7",
+    "description": "The sound of AudioBurst FX / AudiophileX in Windows Media Player (classic and new), rebuilt from the original's amp presets",
+    "updated": "2026-12-21",
+    "catalog": null,
+    "review": "https://github.com/ramensoftware/windhawk-mods/pull/9027",
+    "repo": "https://github.com/akilluminati47/media-player-dsp",
+    "page": "https://akilluminati47.github.io/windhawk-mods/mods/media-player-dsp/",
+    "download": "https://akilluminati47.github.io/windhawk-mods/mods/media-player-dsp/media-player-dsp.wh.cpp"
+  },
+  {
+    "id": "parallax-wallpaper-multi-monitor",
+    "name": "Parallax Wallpaper Multi-Monitor + Effects",
+    "version": "1.5.1",
+    "description": "Mouse-reactive parallax wallpaper with water, smoke and fire effects under the pointer; knows where each monitor sits, so a spanned wallpaper lines up and every screen moves as one",
+    "updated": "2026-12-21",
+    "catalog": null,
+    "review": "https://github.com/ramensoftware/windhawk-mods/pull/8235",
+    "repo": "https://github.com/akilluminati47/parallax-wallpaper-multi-monitor",
+    "page": "https://akilluminati47.github.io/windhawk-mods/mods/parallax-wallpaper-multi-monitor/",
+    "download": "https://akilluminati47.github.io/windhawk-mods/mods/parallax-wallpaper-multi-monitor/parallax-wallpaper-multi-monitor.wh.cpp"
+  },
+  {
+    "id": "lock-screen-all-monitors",
+    "name": "Lock Screen All Monitors",
+    "version": "0.9.5",
+    "description": "Wallpaper on every monitor at the lock and password screens: Windows' own, or your images or videos spanned or one per monitor, moving together with the mouse",
+    "updated": "2026-12-14",
+    "catalog": null,
+    "review": "https://github.com/ramensoftware/windhawk-mods/pull/8234",
+    "repo": "https://github.com/akilluminati47/lock-screen-all-monitors",
+    "page": "https://akilluminati47.github.io/windhawk-mods/mods/lock-screen-all-monitors/",
+    "download": "https://akilluminati47.github.io/windhawk-mods/mods/lock-screen-all-monitors/lock-screen-all-monitors.wh.cpp"
+  },
+  {
+    "id": "desktop-icon-grid",
+    "name": "Desktop Icon Grid",
+    "version": "1.1.0",
+    "description": "Pins the desktop icon spacing Explorer uses, so the grid can fill the screen with no leftover gap",
+    "updated": "2026-12-09",
+    "catalog": null,
+    "review": null,
+    "repo": "https://github.com/akilluminati47/desktop-icon-grid",
+    "page": "https://akilluminati47.github.io/windhawk-mods/mods/desktop-icon-grid/",
+    "download": "https://akilluminati47.github.io/windhawk-mods/mods/desktop-icon-grid/desktop-icon-grid.wh.cpp"
+  },
+  {
+    "id": "sharp-and-flush",
+    "name": "Sharp & Flush",
+    "version": "0.7",
+    "description": "Square corners and no gaps for everything that opens from the taskbar",
+    "updated": "2026-12-09",
+    "catalog": "0.6",
+    "review": "https://github.com/ramensoftware/windhawk-mods/pull/8500",
+    "repo": "https://github.com/akilluminati47/sharp-and-flush",
+    "page": "https://akilluminati47.github.io/windhawk-mods/mods/sharp-and-flush/",
+    "download": "https://akilluminati47.github.io/windhawk-mods/mods/sharp-and-flush/sharp-and-flush.wh.cpp"
+  },
+  {
+    "id": "vector-screen-holder",
+    "name": "Vector Screen Holder",
+    "version": "1.6.1",
+    "description": "Fills a display you choose with generative line art and keeps the PC from idling while it runs",
+    "updated": "2026-12-09",
+    "catalog": "1.6.1",
+    "review": null,
+    "repo": "https://github.com/akilluminati47/vector-screen-holder",
+    "page": "https://akilluminati47.github.io/windhawk-mods/mods/vector-screen-holder/",
+    "download": "https://akilluminati47.github.io/windhawk-mods/mods/vector-screen-holder/vector-screen-holder.wh.cpp"
+  },
+  {
+    "id": "center-all-windows",
+    "name": "Center Window Menu Item",
+    "version": "1.8.1",
+    "description": "Adds \"Center\" to title-bar and taskbar menus, a hotkey, and optional auto-centering",
+    "updated": "2026-12-04",
+    "catalog": null,
+    "review": "https://github.com/ramensoftware/windhawk-mods/pull/8231",
+    "repo": "https://github.com/akilluminati47/center-all-windows",
+    "page": "https://akilluminati47.github.io/windhawk-mods/mods/center-all-windows/",
+    "download": "https://akilluminati47.github.io/windhawk-mods/mods/center-all-windows/center-all-windows.wh.cpp"
+  },
+  {
+    "id": "sound-icon-cycler",
+    "name": "Sound Icon Cycler",
+    "version": "3.7",
+    "description": "Right-click a sound output device in Quick Settings to change its icon",
+    "updated": "2026-12-04",
+    "catalog": "3.7",
+    "review": null,
+    "repo": "https://github.com/akilluminati47/sound-icon-cycler",
+    "page": "https://akilluminati47.github.io/windhawk-mods/mods/sound-icon-cycler/",
+    "download": "https://akilluminati47.github.io/windhawk-mods/mods/sound-icon-cycler/sound-icon-cycler.wh.cpp"
+  }
+]
