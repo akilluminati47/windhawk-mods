@@ -56,6 +56,12 @@
 .rr[data-pad=switch] .tip{display:block}
 
 .rr{font-size:14.5px;padding:20px;border-radius:var(--r);background:#070b14;border:1px solid var(--line)}
+.submit{list-style:none!important;padding:0!important;display:grid;gap:8px}
+.submit li{position:relative;margin:0!important;padding:12px 16px;border-radius:12px;background:var(--panel);border:1px solid var(--line)}
+.submit li:hover{border-color:var(--accent)}
+.submit a{font-weight:600}
+.submit a::after{content:"";position:absolute;inset:0}
+.submit span{display:block;color:var(--muted);font-size:14px}
 .guide{margin-top:34px}
 .guide>h2{font:600 21px/1.3 var(--display);margin:0 0 14px}
 </style>
@@ -71,6 +77,7 @@
   <div class="actions">
     <a class="btn primary" href="rob-run-controller-1.1.zip" download><svg class="ui" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11"/><path d="M7.5 10.5L12 15l4.5-4.5"/><path d="M5 20h14"/></svg><span>Download layouts</span></a>
     <a class="btn" href="guide.html"><svg class="ui" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 4h6v6"/><path d="M20 4l-9 9"/><path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg><span>Open the button guide</span></a>
+    <a class="btn ghost" href="#submit"><svg class="ui" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 19c-4.3 1.4-4.3-2.5-6-3m12 5v-3.5c0-1 .1-1.4-.5-2 2.8-.3 5.5-1.4 5.5-6a4.6 4.6 0 0 0-1.3-3.2 4.2 4.2 0 0 0-.1-3.2s-1.1-.3-3.5 1.3a12.3 12.3 0 0 0-6.2 0C6.5 2.8 5.4 3.1 5.4 3.1a4.2 4.2 0 0 0-.1 3.2A4.6 4.6 0 0 0 4 9.5c0 4.6 2.7 5.7 5.5 6-.6.6-.6 1.2-.5 2V21"/></svg><span>Send in yours</span></a>
   </div>
   <div class="mod-body">
     <div class="mod-main prose">
@@ -86,8 +93,12 @@
         <li><b>It never touches the game.</b> Only Steam's controller layouts change. There are no macros and no aim help.</li>
         <li><b>Kefir hasn't said anything official</b> about playing with a controller this way, so using it is up to you.</li>
         <li><b>It uses the game's default keys.</b> If you changed yours, change them back or edit the layout in Steam.</li>
-        <li><b>The Xbox layout is the one in use so far.</b> The others have the same buttons but haven't been tried on real controllers yet.</li>
+        <li><b>The Xbox layout is the one in use so far.</b> The others have the same buttons but haven't been tried on real controllers yet. <a href="#submit">Tell me how yours did</a>.</li>
       </ul>
+      <h2 id="submit">Send in yours</h2>
+      <p>These open a short form on GitHub. You need a free account, and anyone can read what you post.</p>
+      <ul class="submit"><li><a href="https://github.com/akilluminati47/windhawk-mods/issues/new?title=Rob%20Run%20controller%3A%20%28your%20controller%29&amp;body=%2A%2AController%2A%2A%20%28brand%20and%20model%29%3A%0A%0A%2A%2AHow%20it%27s%20connected%2A%2A%20%28USB%2C%20Bluetooth%20or%20dongle%29%3A%0A%0A%2A%2ADoes%20it%20work%3F%2A%2A%20%28yes%2C%20partly%20or%20no%29%0A%0A%2A%2AWhat%20works%20and%20what%20doesn%27t%3A%2A%2A%0A%0A%2A%2ALayout%20version%3A%2A%2A%201.1" target="_blank" rel="noopener">Tell me how your controller did</a><span>Works or not, both help.</span></li><li><a href="https://github.com/akilluminati47/windhawk-mods/issues/new?title=Rob%20Run%20button%3A%20%28which%20button%29&amp;body=%2A%2AController%3A%2A%2A%0A%0A%2A%2AOn%20foot%2C%20driving%20or%20flying%3F%2A%2A%0A%0A%2A%2AButton%20you%20pressed%2A%2A%20%28and%20if%20you%20held%20LB%2C%20L1%20or%20L%29%3A%0A%0A%2A%2AWhat%20it%20should%20do%3A%2A%2A%0A%0A%2A%2AWhat%20it%20did%3A%2A%2A%0A%0A%2A%2ADid%20you%20change%20any%20keys%20in%20the%20game%3F%2A%2A%0A%0A%2A%2ALayout%20version%3A%2A%2A%201.1" target="_blank" rel="noopener">Report a wrong button</a><span>Something does the wrong thing, or nothing.</span></li><li><a href="https://github.com/akilluminati47/windhawk-mods/issues/new?title=Rob%20Run%20layout%3A%20%28name%20it%29&amp;body=%2A%2AController%20it%27s%20for%3A%2A%2A%0A%0A%2A%2AWhat%27s%20different%20about%20it%3A%2A%2A%0A%0A%2A%2AThe%20layout%2A%2A%20%28a%20Steam%20share%20link%2C%20or%20the%20.vdf%20file%20in%20a%20.zip%20dropped%20here%29%3A%0A%0A%2A%2AName%20to%20credit%3A%2A%2A%0A%0A-%20%5B%20%5D%20I%20made%20this%20layout%20and%20it%27s%20fine%20to%20share%20it%20on%20the%20Rob%20Run%20page.%0A-%20%5B%20%5D%20It%20has%20no%20macros%2C%20turbo%20or%20aim%20help.%0A%0AIf%20you%27re%20sending%20the%20.vdf%20file%2C%20delete%20its%20%22creator%22%20line%20first.%20That%20number%20is%20your%20Steam%20ID%2C%20and%20issues%20are%20public." target="_blank" rel="noopener">Share your own layout</a><span>The best ones can go on this page with your name.</span></li></ul>
+      <p><a href="https://github.com/akilluminati47/windhawk-mods/issues?q=is%3Aissue%20in%3Atitle%20%22Rob%20Run%22" target="_blank" rel="noopener">See what others have sent</a></p>
     </div>
     <aside class="mod-side">
       <div class="panel install"><h2>Install</h2>
