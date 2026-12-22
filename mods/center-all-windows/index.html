@@ -39,7 +39,7 @@
     <div class="mod-title">
       <h1>Center Window Menu Item</h1>
       <p class="lede">Adds &quot;Center&quot; to title-bar and taskbar menus, a hotkey, and optional auto-centering</p>
-      <div class="mod-meta"><span class="ver">v1.8.1</span><span class="badge badge-warn">In catalog review</span><span class="dim">Updated Dec 4, 2026</span></div>
+      <div class="mod-meta"><span class="ver">v1.8.4</span><span class="badge badge-warn">In catalog review</span><span class="dim">Updated Dec 21, 2026</span></div>
     </div>
   </header>
   <div class="actions"><button type="button" class="btn primary" data-copy><svg class="ui" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 9h10v11H9z"/><path d="M5 15V4h10"/></svg><span>Copy source</span></button><a class="btn" href="center-all-windows.wh.cpp" download><svg class="ui" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11"/><path d="M7.5 10.5L12 15l4.5-4.5"/><path d="M5 20h14"/></svg><span>Download .wh.cpp</span></a><a class="btn ghost" href="https://github.com/akilluminati47/center-all-windows"><svg class="ui" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 19c-4.3 1.4-4.3-2.5-6-3m12 5v-3.5c0-1 .1-1.4-.5-2 2.8-.3 5.5-1.4 5.5-6a4.6 4.6 0 0 0-1.3-3.2 4.2 4.2 0 0 0-.1-3.2s-1.1-.3-3.5 1.3a12.3 12.3 0 0 0-6.2 0C6.5 2.8 5.4 3.1 5.4 3.1a4.2 4.2 0 0 0-.1 3.2A4.6 4.6 0 0 0 4 9.5c0 4.6 2.7 5.7 5.5 6-.6.6-.6 1.2-.5 2V21"/></svg><span>Repo</span></a><span class="toast" role="status" aria-live="polite"></span></div>
@@ -48,7 +48,7 @@
       <div class="tabs" role="tablist" aria-label="About this mod">
         <button type="button" role="tab" id="t-details" aria-controls="p-details" aria-selected="true" data-name="details">Details</button>
         <button type="button" role="tab" id="t-settings" aria-controls="p-settings" aria-selected="false" data-name="settings">Settings <span class="n">3</span></button>
-        <button type="button" role="tab" id="t-source" aria-controls="p-source" aria-selected="false" data-name="source">Source <span class="n">1,540 lines</span></button>
+        <button type="button" role="tab" id="t-source" aria-controls="p-source" aria-selected="false" data-name="source">Source <span class="n">1,555 lines</span></button>
       </div>
       <section class="panel-tab prose" id="p-details" role="tabpanel" aria-labelledby="t-details" tabindex="0">
         <h2 class="nojs">Details</h2>
@@ -64,6 +64,9 @@ for a group)</li>
 like Settings.</p>
 <p>Auto-center does what Center New Windows and Window Centralizer do: turn on
 only one of them.</p>
+<p>Windows sends AltGr as Ctrl+Alt, so the Ctrl+Alt+C hotkey also catches AltGr+C.
+If AltGr+C types a character on your keyboard layout (ć on Polish, &amp; on Czech
+or Hungarian), choose another hotkey in the settings or leave it empty.</p>
 <p>The first taskbar menu after the mod is turned on (or after Windows restarts
 the process that shows the menus) has no Center row; the next ones have it.</p>
 <p>Tested on Windows 11 24H2 (26100) and build 26300. The taskbar item needs the
@@ -74,11 +77,11 @@ Windows 11 taskbar.</p>
       <section class="panel-tab" id="p-settings" role="tabpanel" aria-labelledby="t-settings" tabindex="0">
         <h2 class="nojs">Settings</h2>
         <p class="muted lead-in">Defaults are shown on the right. Change them in Windhawk, on the mod's Settings tab.</p>
-        <div class="settings"><div class="set set-value"><div class="set-head"><span class="set-name">Hotkey</span><code class="set-default" title="Default">Ctrl+Alt+C</code></div><div class="set-key"><code>hotkey</code></div><p class="set-desc">Centers the window in front. Ctrl, Alt, Shift, Win + a letter, digit or F1-F24. Empty for none</p></div><div class="set set-value"><div class="set-head"><span class="set-name">Taskbar menu item</span><code class="set-default" title="Default">On</code></div><div class="set-key"><code>taskbar</code></div></div><div class="set set-value"><div class="set-head"><span class="set-name">Auto-center new windows</span><code class="set-default" title="Default">Off</code></div><div class="set-key"><code>autoCenter</code></div><p class="set-desc">Centers each new window (not dialogs) on the screen it opens on</p></div></div>
+        <div class="settings"><div class="set set-value"><div class="set-head"><span class="set-name">Hotkey</span><code class="set-default" title="Default">Ctrl+Alt+C</code></div><div class="set-key"><code>hotkey</code></div><p class="set-desc">Centers the window in front. A letter or digit with Ctrl, Alt or Win, plus Shift if you like (Ctrl+Alt+C). F1-F24 alone or with any of them (F9), but not F12 alone. The key does nothing else while the mod is on, and Ctrl+Alt also catches AltGr. Empty for none</p></div><div class="set set-value"><div class="set-head"><span class="set-name">Taskbar menu item</span><code class="set-default" title="Default">On</code></div><div class="set-key"><code>taskbar</code></div></div><div class="set set-value"><div class="set-head"><span class="set-name">Auto-center new windows</span><code class="set-default" title="Default">Off</code></div><div class="set-key"><code>autoCenter</code></div><p class="set-desc">Centers each new window (not dialogs) on the screen it opens on</p></div></div>
       </section>
       <section class="panel-tab" id="p-source" role="tabpanel" aria-labelledby="t-source" tabindex="0">
         <h2 class="nojs">Source</h2>
-        <div class="src-bar"><code>center-all-windows.wh.cpp</code><span class="dim">53 KB</span><a href="center-all-windows.wh.cpp" target="_blank" rel="noopener">Open raw <svg class="ui" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 4h6v6"/><path d="M20 4l-9 9"/><path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg></a></div>
+        <div class="src-bar"><code>center-all-windows.wh.cpp</code><span class="dim">54 KB</span><a href="center-all-windows.wh.cpp" target="_blank" rel="noopener">Open raw <svg class="ui" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 4h6v6"/><path d="M20 4l-9 9"/><path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg></a></div>
         <div class="code" tabindex="0" aria-label="Source code"><pre class="gutter" aria-hidden="true"></pre><pre class="src"><code><span class="loading">Loading the source…</span></code></pre></div>
         <noscript><p><a href="center-all-windows.wh.cpp">Open the source file</a></p></noscript>
       </section>
@@ -91,7 +94,7 @@ Windows 11 taskbar.</p>
         <li>Click <b>Compile Mod</b>, then <b>Exit Editing Mode</b>. Its settings are on the mod's <b>Settings</b> tab.</li>
       </ol>
       <p class="note">A mod compiled this way doesn't update by itself: come back here for new versions.</p></div>
-      <div class="panel"><h2>About</h2><dl class="facts"><dt>Version</dt><dd>v1.8.1</dd><dt>Updated</dt><dd>Dec 4, 2026</dd><dt>Runs in</dt><dd><span class="chips"><span class="chip">every program</span></span></dd><dt>Windows</dt><dd>Any</dd><dt>License</dt><dd>GPL-3.0-only</dd><dt>Catalog</dt><dd><a href="https://github.com/ramensoftware/windhawk-mods/pull/8231">In review, #8231</a></dd><dt>Mod ID</dt><dd><code>center-all-windows</code></dd><dt>Source</dt><dd>1,540 lines · <a href="https://github.com/akilluminati47/center-all-windows">GitHub</a></dd></dl></div>
+      <div class="panel"><h2>About</h2><dl class="facts"><dt>Version</dt><dd>v1.8.4</dd><dt>Updated</dt><dd>Dec 21, 2026</dd><dt>Runs in</dt><dd><span class="chips"><span class="chip">every program</span></span></dd><dt>Windows</dt><dd>Any</dd><dt>License</dt><dd>GPL-3.0-only</dd><dt>Catalog</dt><dd><a href="https://github.com/ramensoftware/windhawk-mods/pull/8231">In review, #8231</a></dd><dt>Mod ID</dt><dd><code>center-all-windows</code></dd><dt>Source</dt><dd>1,555 lines · <a href="https://github.com/akilluminati47/center-all-windows">GitHub</a></dd></dl></div>
     </aside>
   </div>
 </main>

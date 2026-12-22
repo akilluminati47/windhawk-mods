@@ -1,5 +1,17 @@
 [
   {
+    "id": "center-all-windows",
+    "name": "Center Window Menu Item",
+    "version": "1.8.4",
+    "description": "Adds \"Center\" to title-bar and taskbar menus, a hotkey, and optional auto-centering",
+    "updated": "2026-12-21",
+    "catalog": null,
+    "review": "https://github.com/ramensoftware/windhawk-mods/pull/8231",
+    "repo": "https://github.com/akilluminati47/center-all-windows",
+    "page": "https://akilluminati47.github.io/windhawk-mods/mods/center-all-windows/",
+    "download": "https://akilluminati47.github.io/windhawk-mods/mods/center-all-windows/center-all-windows.wh.cpp"
+  },
+  {
     "id": "desktop-refresh-no-flash",
     "name": "Desktop Refresh Without Flash",
     "version": "1.1",
@@ -38,7 +50,7 @@
   {
     "id": "media-player-dsp",
     "name": "Media Player DSP",
-    "version": "0.7.5",
+    "version": "0.7.7",
     "description": "The sound of AudioBurst FX / AudiophileX in Windows Media Player (classic and new), rebuilt from the original's amp presets",
     "updated": "2026-12-21",
     "catalog": null,
@@ -94,18 +106,6 @@
     "repo": "https://github.com/akilluminati47/vector-screen-holder",
     "page": "https://akilluminati47.github.io/windhawk-mods/mods/vector-screen-holder/",
     "download": "https://akilluminati47.github.io/windhawk-mods/mods/vector-screen-holder/vector-screen-holder.wh.cpp"
-  },
-  {
-    "id": "center-all-windows",
-    "name": "Center Window Menu Item",
-    "version": "1.8.1",
-    "description": "Adds \"Center\" to title-bar and taskbar menus, a hotkey, and optional auto-centering",
-    "updated": "2026-12-04",
-    "catalog": null,
-    "review": "https://github.com/ramensoftware/windhawk-mods/pull/8231",
-    "repo": "https://github.com/akilluminati47/center-all-windows",
-    "page": "https://akilluminati47.github.io/windhawk-mods/mods/center-all-windows/",
-    "download": "https://akilluminati47.github.io/windhawk-mods/mods/center-all-windows/center-all-windows.wh.cpp"
   },
   {
     "id": "sound-icon-cycler",
