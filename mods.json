@@ -9,7 +9,9 @@
     "review": "https://github.com/ramensoftware/windhawk-mods/pull/9027",
     "repo": "https://github.com/akilluminati47/media-player-dsp",
     "page": "https://akilluminati47.github.io/windhawk-mods/mods/media-player-dsp/",
-    "download": "https://github.com/akilluminati47/media-player-dsp/releases/latest/download/media-player-dsp.wh.cpp"
+    "download": "https://github.com/akilluminati47/media-player-dsp/releases/latest/download/media-player-dsp.wh.cpp",
+    "repo_gitlab": "https://gitlab.com/akilluminati247/media-player-dsp",
+    "download_gitlab": "https://gitlab.com/akilluminati247/media-player-dsp/-/releases/permalink/latest/downloads/media-player-dsp.wh.cpp"
   },
   {
     "id": "center-all-windows",
@@ -21,7 +23,9 @@
     "review": "https://github.com/ramensoftware/windhawk-mods/pull/8231",
     "repo": "https://github.com/akilluminati47/center-all-windows",
     "page": "https://akilluminati47.github.io/windhawk-mods/mods/center-all-windows/",
-    "download": "https://github.com/akilluminati47/center-all-windows/releases/latest/download/center-all-windows.wh.cpp"
+    "download": "https://github.com/akilluminati47/center-all-windows/releases/latest/download/center-all-windows.wh.cpp",
+    "repo_gitlab": "https://gitlab.com/akilluminati247/center-all-windows",
+    "download_gitlab": "https://gitlab.com/akilluminati247/center-all-windows/-/releases/permalink/latest/downloads/center-all-windows.wh.cpp"
   },
   {
     "id": "desktop-refresh-no-flash",
@@ -33,7 +37,9 @@
     "review": "https://github.com/ramensoftware/windhawk-mods/pull/8742",
     "repo": "https://github.com/akilluminati47/desktop-refresh-no-flash",
     "page": "https://akilluminati47.github.io/windhawk-mods/mods/desktop-refresh-no-flash/",
-    "download": "https://github.com/akilluminati47/desktop-refresh-no-flash/releases/latest/download/desktop-refresh-no-flash.wh.cpp"
+    "download": "https://github.com/akilluminati47/desktop-refresh-no-flash/releases/latest/download/desktop-refresh-no-flash.wh.cpp",
+    "repo_gitlab": "https://gitlab.com/akilluminati247/desktop-refresh-no-flash",
+    "download_gitlab": "https://gitlab.com/akilluminati247/desktop-refresh-no-flash/-/releases/permalink/latest/downloads/desktop-refresh-no-flash.wh.cpp"
   },
   {
     "id": "hide-microsoft-account",
@@ -45,7 +51,9 @@
     "review": "https://github.com/ramensoftware/windhawk-mods/pull/8531",
     "repo": "https://github.com/akilluminati47/hide-microsoft-account",
     "page": "https://akilluminati47.github.io/windhawk-mods/mods/hide-microsoft-account/",
-    "download": "https://github.com/akilluminati47/hide-microsoft-account/releases/latest/download/hide-microsoft-account.wh.cpp"
+    "download": "https://github.com/akilluminati47/hide-microsoft-account/releases/latest/download/hide-microsoft-account.wh.cpp",
+    "repo_gitlab": "https://gitlab.com/akilluminati247/hide-microsoft-account",
+    "download_gitlab": "https://gitlab.com/akilluminati247/hide-microsoft-account/-/releases/permalink/latest/downloads/hide-microsoft-account.wh.cpp"
   },
   {
     "id": "lock-screen-all-monitors",
@@ -57,7 +65,9 @@
     "review": "https://github.com/ramensoftware/windhawk-mods/pull/8234",
     "repo": "https://github.com/akilluminati47/lock-screen-all-monitors",
     "page": "https://akilluminati47.github.io/windhawk-mods/mods/lock-screen-all-monitors/",
-    "download": "https://github.com/akilluminati47/lock-screen-all-monitors/releases/latest/download/lock-screen-all-monitors.wh.cpp"
+    "download": "https://github.com/akilluminati47/lock-screen-all-monitors/releases/latest/download/lock-screen-all-monitors.wh.cpp",
+    "repo_gitlab": "https://gitlab.com/akilluminati247/lock-screen-all-monitors",
+    "download_gitlab": "https://gitlab.com/akilluminati247/lock-screen-all-monitors/-/releases/permalink/latest/downloads/lock-screen-all-monitors.wh.cpp"
   },
   {
     "id": "parallax-wallpaper-multi-monitor",
@@ -69,7 +79,9 @@
     "review": "https://github.com/ramensoftware/windhawk-mods/pull/8235",
     "repo": "https://github.com/akilluminati47/parallax-wallpaper-multi-monitor",
     "page": "https://akilluminati47.github.io/windhawk-mods/mods/parallax-wallpaper-multi-monitor/",
-    "download": "https://github.com/akilluminati47/parallax-wallpaper-multi-monitor/releases/latest/download/parallax-wallpaper-multi-monitor.wh.cpp"
+    "download": "https://github.com/akilluminati47/parallax-wallpaper-multi-monitor/releases/latest/download/parallax-wallpaper-multi-monitor.wh.cpp",
+    "repo_gitlab": "https://gitlab.com/akilluminati247/parallax-wallpaper-multi-monitor",
+    "download_gitlab": "https://gitlab.com/akilluminati247/parallax-wallpaper-multi-monitor/-/releases/permalink/latest/downloads/parallax-wallpaper-multi-monitor.wh.cpp"
   },
   {
     "id": "desktop-icon-grid",
@@ -81,7 +93,9 @@
     "review": null,
     "repo": "https://github.com/akilluminati47/desktop-icon-grid",
     "page": "https://akilluminati47.github.io/windhawk-mods/mods/desktop-icon-grid/",
-    "download": "https://github.com/akilluminati47/desktop-icon-grid/releases/latest/download/desktop-icon-grid.wh.cpp"
+    "download": "https://github.com/akilluminati47/desktop-icon-grid/releases/latest/download/desktop-icon-grid.wh.cpp",
+    "repo_gitlab": "https://gitlab.com/akilluminati247/desktop-icon-grid",
+    "download_gitlab": "https://gitlab.com/akilluminati247/desktop-icon-grid/-/releases/permalink/latest/downloads/desktop-icon-grid.wh.cpp"
   },
   {
     "id": "sharp-and-flush",
@@ -93,7 +107,9 @@
     "review": "https://github.com/ramensoftware/windhawk-mods/pull/8500",
     "repo": "https://github.com/akilluminati47/sharp-and-flush",
     "page": "https://akilluminati47.github.io/windhawk-mods/mods/sharp-and-flush/",
-    "download": "https://github.com/akilluminati47/sharp-and-flush/releases/latest/download/sharp-and-flush.wh.cpp"
+    "download": "https://github.com/akilluminati47/sharp-and-flush/releases/latest/download/sharp-and-flush.wh.cpp",
+    "repo_gitlab": "https://gitlab.com/akilluminati247/sharp-and-flush",
+    "download_gitlab": "https://gitlab.com/akilluminati247/sharp-and-flush/-/releases/permalink/latest/downloads/sharp-and-flush.wh.cpp"
   },
   {
     "id": "vector-screen-holder",
@@ -105,7 +121,9 @@
     "review": null,
     "repo": "https://github.com/akilluminati47/vector-screen-holder",
     "page": "https://akilluminati47.github.io/windhawk-mods/mods/vector-screen-holder/",
-    "download": "https://github.com/akilluminati47/vector-screen-holder/releases/latest/download/vector-screen-holder.wh.cpp"
+    "download": "https://github.com/akilluminati47/vector-screen-holder/releases/latest/download/vector-screen-holder.wh.cpp",
+    "repo_gitlab": "https://gitlab.com/akilluminati247/vector-screen-holder",
+    "download_gitlab": "https://gitlab.com/akilluminati247/vector-screen-holder/-/releases/permalink/latest/downloads/vector-screen-holder.wh.cpp"
   },
   {
     "id": "sound-icon-cycler",
@@ -117,6 +135,8 @@
     "review": null,
     "repo": "https://github.com/akilluminati47/sound-icon-cycler",
     "page": "https://akilluminati47.github.io/windhawk-mods/mods/sound-icon-cycler/",
-    "download": "https://github.com/akilluminati47/sound-icon-cycler/releases/latest/download/sound-icon-cycler.wh.cpp"
+    "download": "https://github.com/akilluminati47/sound-icon-cycler/releases/latest/download/sound-icon-cycler.wh.cpp",
+    "repo_gitlab": "https://gitlab.com/akilluminati247/sound-icon-cycler",
+    "download_gitlab": "https://gitlab.com/akilluminati247/sound-icon-cycler/-/releases/permalink/latest/downloads/sound-icon-cycler.wh.cpp"
   }
 ]
